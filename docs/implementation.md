@@ -233,7 +233,27 @@ and the older card format is not supported at all.
   card whatever the host has: with no image behind it, the flash reads as
   every bit set, which is a genuine unformatted card and is reported as one.
   There is no state in which this program says "nothing in the slot" on either
-  of them, which means that branch has never been exercised.
+  of them. The driver's half of that branch runs only offline:
+  `tools/mccheck.py` leaves the modelled card port empty and checks that
+  detection answers none of the three card codes and the type record names
+  no card. The shell's line for it has still never been drawn.
+
+**The offline gates for both drivers need a serial interface, and one call
+from the harness had been quietly unsafe.** `tools/sio2sim.py` is that
+interface: controllers on serial ports 0 and 1, cards on 2 and 3, bytes from
+DMA when the channel was started and from the data register otherwise, and
+every transfer completing inside the write that starts it. The drivers block
+on event flags and interrupts, so the checkers call them from a thread the
+harness creates rather than from whatever the boot left running -- which is
+the idle thread, and two things about borrowing it were wrong in
+`tools/scmdcheck.py`'s call helper, harmless there only because nothing
+afterwards ran long enough to notice. Its stack is 0x200 bytes, and loading
+one module on it reaches 0xa8 bytes below the base, into the last records of
+the thread table that ends where that stack begins; and the boot stops
+on the idle loop's delay slot, so a call that restores the program counter but
+not the "in a delay slot" state has the next interrupt resume past the branch
+and the idle thread fall off its loop into `ExitThread`. The helper now keeps
+the second, and `sio2sim` gives every call a stack of its own.
 
 **The screen with no disc in the drive is a menu now.** Three entries, one of
 which does something: start what is in the drive, show what this build is,
@@ -1384,7 +1404,7 @@ because nothing compares them. Read the run, not this paragraph.
 - Supersession (spec/02 IRX-11): registration compares versions, but nothing yet inherits a superseded library's clients
 - 46 of the 125 syscall slots: they resolve to the reporter of EE-8d rather than to their own handlers (spec/05 SYS-1)
 - Preemption: threads switch on syscalls (SYS-10c) and on the SIF's interrupt (SYS-12c), but no timer interrupt preempts a running one yet
-- The modules a title loads on request: SIO2MAN is the one the archive holds; PADMAN, MCMAN and the rest are not built
+- The modules a title loads on request: SIO2MAN, PADMAN, MCMAN and MCSERV are the four the archive holds, judged by tools/padcheck.py and tools/mccheck.py rather than here; the rest are not built
 - EELOAD's flags: ours takes the path and the arguments (spec/04 EE-9f); the reference's own switches and its KELF path (docs/analysis/41 §3) are not parsed
 - DECI2 (spec/05 SYS-3c): the socket table and every answer are served; the manager behind them -- the request queue, the poll and the host link -- is not built
 

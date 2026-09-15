@@ -1583,8 +1583,11 @@ omit the call.
 switched to (IOP-3h), the program's `SifLoadModule("rom0:SIO2MAN")` goes
 through `IOMAN`, `ROMDRV`, `LOADCORE` and `MODLOAD` and answers the
 module's id, and `SIO2MAN` reaches IOP-6c's parked state. The simulators
-cannot judge these — `tools/eesim.py` delivers no EE interrupt — so the two
-emulators are the gate.
+cannot judge the EE side of these — `tools/eesim.py` delivers no EE interrupt
+— so the two emulators are the gate for it. `SIO2MAN`'s own half, the
+handshake and the transfer that IOP-6b and IOP-6c describe, is exercised
+offline by `tools/padcheck.py` and `tools/mccheck.py`, which drive it on the
+byte path and the DMA path respectively.
 
 **IOP-13's configuration session has no simulator gate either**, for the same
 reason and one more: `tools/fsvcheck.py` judges the IOP half against a
@@ -2002,13 +2005,22 @@ describes it would be copying structure for its own sake.
 
 ### Verification
 
-`IOP-14` has **no simulator gate**, for the reason IOP-6 and IOP-13 have
-none and one more: `tools/iopsim.py` models no serial interface at all, so
-nothing offline can carry a frame. A simulator gate needs a serial-interface
-device model and a controller behind it, which is worth building and is not
-built.
+**`tools/padcheck.py` is the simulator gate**, in `ninja -C build check`. It
+boots the image under `tools/iopsim.py`, loads `rom0:SIO2MAN` and
+`rom0:PADMAN` as a program would, opens port 0 through the service's
+dispatcher and raises the start-of-blank interrupt by hand, with
+`tools/sio2sim.py`'s serial interface and a digital controller on the bus.
+It judges the IOP half: nothing moves before the open (IOP-14d), the
+discovery frames go whole and in order with IOP-14e's register words, one
+record lands in EE memory per blank in the half its counter names, the
+record's fields read as IOP-14g's table says, held buttons arrive active low,
+a closed port moves nothing, and an empty port never reads as a controller.
+Where the model decides something the hardware does not document -- which
+ports hold controllers, what `RECV1` reads for a port with nothing on it --
+it follows the emulator that carries this driver.
 
-The two emulators are the gate. A controller can be held down over a cycle
+What the simulator cannot judge is the EE half, a program reading the record.
+The emulators are the gate for that. A controller can be held down over a cycle
 range headless, so the check is: bring the driver up after the boot is
 otherwise finished, print the buttons the EE decodes on the frame the press
 begins, and confirm the console names exactly the buttons that were held and
@@ -2200,14 +2212,27 @@ reach a card by path rather than through the service.
 
 ### Verification
 
-Like IOP-6, IOP-13 and IOP-14, **no simulator gate**: nothing offline models a
-serial interface, let alone a card behind one. The emulator that can attach a
-card image is the gate, and this path has a witness the others did not --
-**two real card images, one freshly formatted and one with a save on it,
-whose contents are known independently of any rebuild**. So the check is not
-"something came back" but "the entries this rebuild lists are the entries a
-reader of the image finds, and the formatted card's root is the two
-conventional names and nothing else".
+**`tools/mccheck.py` is the simulator gate**, in `ninja -C build check`. It
+loads `rom0:SIO2MAN`, `rom0:MCMAN` and `rom0:MCSERV` under `tools/iopsim.py`
+and calls the service's dispatcher from a thread of its own, with
+`tools/sio2sim.py`'s serial interface and a card on the bus. The card is built
+from `docs/analysis/55` §0.1's layout with the silent mistakes placed on
+purpose -- the root's clusters out of order, a slot inside its length not in
+use, and every bit set in the slot past it -- and what the driver lists is
+compared byte for byte with what the checker's own reader finds on the same
+image. It also judges IOP-15d's batch words, a set-page frame's check byte,
+the ladder's answers for a formatted card, an erased one and an empty slot,
+and the two-batch cost of asking about the same card again. The checker
+carries no card image of its own; `--card` points the same reader and the
+same driver at one, which is how the two real images below were compared.
+
+The emulator that can attach a card image is the gate for the EE half, and
+this path has a witness the others did not -- **two real card images, one
+freshly formatted and one with a save on it, whose contents are known
+independently of any rebuild**. So the check is not "something came back" but
+"the entries this rebuild lists are the entries a reader of the image finds,
+and the formatted card's root is the two conventional names and nothing
+else".
 
 This is also the first thing in the archive to drive the transfer
 descriptor's DMA arguments, so a failure here is as likely to be in the
