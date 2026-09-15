@@ -111,8 +111,13 @@ def findExports(bus, tag: str):
 
 def call(cpu, entry: int, args, steps: int = 2_000_000) -> int:
     """Call one IOP routine and come back. `0` is the return sentinel: no
-    module is linked there, so a `jr $ra` into it is unambiguous."""
-    saved = (cpu.pc, cpu.next_pc, list(cpu.r))
+    module is linked there, so a `jr $ra` into it is unambiguous.
+
+    Whether the interrupted instruction sits in a delay slot is state too: a
+    boot that ends in the idle loop stops on its branch's slot, and an
+    interrupt taken there after a call that forgot it saves the slot as EPC
+    and resumes past the branch."""
+    saved = (cpu.pc, cpu.next_pc, list(cpu.r), cpu.branched)
     for index, value in enumerate(args):
         cpu.r[4 + index] = value & 0xFFFFFFFF
     cpu.r[31] = 0
@@ -125,7 +130,7 @@ def call(cpu, entry: int, args, steps: int = 2_000_000) -> int:
         raise SystemExit(f"call to {entry:#010x} did not return in {taken} steps"
                          f" (pc {cpu.pc:#010x}, {cpu.stop_reason})")
     result = cpu.r[2]
-    cpu.pc, cpu.next_pc, cpu.r = saved[0], saved[1], saved[2]
+    cpu.pc, cpu.next_pc, cpu.r, cpu.branched = saved
     return result
 
 
