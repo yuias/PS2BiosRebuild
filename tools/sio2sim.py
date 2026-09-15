@@ -2,8 +2,8 @@
 """The serial interface, a controller and a memory card, for `tools/iopsim.py`.
 
     import sio2sim
-    bus, cpu, exports, idle = sio2sim.boot(image, pad=sio2sim.Pad(),
-                                           modules=("SIO2MAN", "PADMAN"))
+    bus, cpu, exports = sio2sim.boot(image, pad=sio2sim.Pad(),
+                                     modules=("SIO2MAN", "PADMAN"))
 
 Nothing else in `tools/` models SIO2, so `SIO2MAN` and the three modules above
 it -- `PADMAN`, `MCMAN`, `MCSERV` -- would otherwise be judged by emulators
@@ -320,72 +320,26 @@ class Exports:
         return int.from_bytes(self.bus.ram[at:at + 4], "little")
 
 
-# The IOP's scratchpad: nothing in the image uses it, so it can hold the
-# stack of the one call made before the harness has a stack of its own.
-BOOTSTRAP_STACK = 0x1F8003F0
-STACK_BYTES = 0x4000
-
-
-class Idle:
-    """Calls made from the thread that is running when the boot ends.
-
-    That is the idle thread, whose stack is 0x200 bytes: `scmdcheck.call`
-    runs a routine on whatever `$sp` it finds, and a module load that deep
-    writes over the thread manager's own records below it. So every call
-    here runs on a stack of the harness's.
-    """
-
-    def __init__(self, cpu, exports: Exports) -> None:
-        self.cpu = cpu
-        self.stack = BOOTSTRAP_STACK
-        base = self(exports("sysmem", 4), (0, STACK_BYTES, 0))
-        self.stack = base + STACK_BYTES - 16
-
-    def __call__(self, entry: int, args, steps: int = 2_000_000) -> int:
-        saved = self.cpu.r[29]
-        self.cpu.r[29] = self.stack
-        try:
-            return scmdcheck.call(self.cpu, entry, args, steps)
-        finally:
-            self.cpu.r[29] = saved
-
-
 def boot(image: pathlib.Path, pad: Pad | None = None, card: Card | None = None,
-         modules: tuple[str, ...] = (), steps: int = 1_000_000):
-    """Boot to the idle thread, then load `modules` from rom0: in order."""
-    bus = Machine(image.read_bytes(), pad, card)
-    cpu = iopsim.Cpu(bus)
-    while cpu.steps < steps and cpu.stop_reason is None:
-        cpu.step()
-    # Everything below borrows the running thread, which must be the idle
-    # loop: two addresses, the branch and its slot. A boot that has grown past
-    # `steps` would otherwise hand a live module's thread to the harness.
-    seen = set()
-    for _ in range(64):
-        if cpu.stop_reason is not None:
-            break
-        cpu.step()
-        seen.add(cpu.pc)
-    if cpu.stop_reason is not None:
-        raise SystemExit(f"boot stopped: {cpu.stop_reason}")
-    if len(seen) > 2:
-        raise SystemExit(f"the boot is still running after {steps} steps "
-                         f"(pc {cpu.pc:#010x}); raise the step count")
+         modules: tuple[str, ...] = ()):
+    """Boot until the idle thread runs, then load `modules` from rom0: in
+    order."""
+    bus, cpu = scmdcheck.boot(image, lambda rom: Machine(rom, pad, card))
     exports = Exports(bus)
-    idle = Idle(cpu, exports)
     load = exports("modload", 7)                   # LoadStartModule
-    path = idle(exports("sysmem", 4), (0, 0x40, 0))
+    path = scmdcheck.call(cpu, exports("sysmem", 4), (0, 0x40, 0))
     for name in modules:
         text = f"rom0:{name}".encode() + b"\0"
         bus.ram[path:path + len(text)] = text
         result = path + 0x3C
-        module = idle(load, (path, 0, 0, result), steps=20_000_000)
+        module = scmdcheck.call(cpu, load, (path, 0, 0, result),
+                                steps=20_000_000)
         started = int.from_bytes(bus.ram[result:result + 4], "little")
         if module & 0x80000000 or started != 0:
             raise SystemExit(f"rom0:{name}: LoadStartModule answered "
                              f"{module:#x}, entry {started:#x}")
     exports.rescan()
-    return bus, cpu, exports, idle
+    return bus, cpu, exports
 
 
 def _i(op: int, rs: int, rt: int, imm: int) -> int:
@@ -413,9 +367,9 @@ class Runner:
     PRIORITY = 0x10
     STACK = 0x800
 
-    def __init__(self, bus, cpu, exports: Exports, idle: Idle) -> None:
-        self.bus, self.cpu, self.idle = bus, cpu, idle
-        self.block = idle(exports("sysmem", 4), (0, 0x100, 0))
+    def __init__(self, bus, cpu, exports: Exports) -> None:
+        self.bus, self.cpu = bus, cpu
+        self.block = scmdcheck.call(cpu, exports("sysmem", 4), (0, 0x100, 0))
         s0, a0, t0, t9, v0, ra = 16, 4, 8, 25, 2, 31
         lw, sw, addiu, beq = 0x23, 0x2B, 0x09, 0x04
         code = [
@@ -439,10 +393,10 @@ class Runner:
         for k, value in enumerate((0x02000000, 0, self.block + self.CODE,
                                    self.STACK, self.PRIORITY)):
             bus.ram[params + 4 * k:params + 4 * k + 4] = value.to_bytes(4, "little")
-        self.thread = idle(exports("thbase", 4), (params,))
+        self.thread = scmdcheck.call(cpu, exports("thbase", 4), (params,))
         if self.thread & 0x80000000:
             raise SystemExit(f"harness thread: CreateThread {self.thread:#x}")
-        idle(exports("thbase", 6), (self.thread, self.block))
+        scmdcheck.call(cpu, exports("thbase", 6), (self.thread, self.block))
         self.wakeup = exports("thbase", 25)
 
     def _put(self, offset: int, value: int) -> None:
@@ -459,7 +413,7 @@ class Runner:
         for k in range(4):
             self._put(self.ARGS + 4 * k, args[k] if k < len(args) else 0)
         self._put(self.STATE, self.PENDING)
-        self.idle(self.wakeup, (self.thread,))
+        scmdcheck.call(self.cpu, self.wakeup, (self.thread,))
         taken = 0
         while self._get(self.STATE) != self.DONE:
             if taken >= steps or self.cpu.stop_reason is not None:

@@ -50,12 +50,8 @@ class Machine(scmdcheck.Mechacon):
         return super().read(addr, size)
 
 
-def boot(image: pathlib.Path, steps: int = 60_000_000):
-    bus = Machine(image.read_bytes())
-    cpu = scmdcheck.iopsim.Cpu(bus)
-    while cpu.steps < steps and cpu.stop_reason is None:
-        cpu.step()
-    return bus, cpu
+def boot(image: pathlib.Path):
+    return scmdcheck.boot(image, Machine)
 
 # spec/06 IOP-13e/13e1, and the ordinals behind them (IOP-8j, IOP-8k).
 FNO_READ_NVM, FNO_WRITE_NVM = 8, 9

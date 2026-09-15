@@ -56,14 +56,14 @@ class Driver:
     the service and to advance the blank."""
 
     def __init__(self, image: pathlib.Path, pad: sio2sim.Pad | None) -> None:
-        self.bus, self.cpu, exports, idle = sio2sim.boot(
+        self.bus, self.cpu, exports = sio2sim.boot(
             image, pad=pad, modules=("SIO2MAN", "PADMAN"))
         # The service thread registers on its own schedule, after the entry.
         sio2sim.run(self.cpu, 300_000)
         server = fsvcheck.findServer(self.bus, SID)
         self.dispatch = self.word(server + 4)
         self.request = self.word(server + 8)
-        self.runner = sio2sim.Runner(self.bus, self.cpu, exports, idle)
+        self.runner = sio2sim.Runner(self.bus, self.cpu, exports)
 
     def word(self, at: int) -> int:
         return int.from_bytes(self.bus.ram[at:at + 4], "little")

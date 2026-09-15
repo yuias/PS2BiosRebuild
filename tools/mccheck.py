@@ -183,13 +183,13 @@ def buildCard(saves: list[tuple[bytes, int]], root_chain: list[int]) -> bytearra
 
 class Service:
     def __init__(self, image: pathlib.Path, card: sio2sim.Card | None) -> None:
-        self.bus, self.cpu, exports, idle = sio2sim.boot(
+        self.bus, self.cpu, exports = sio2sim.boot(
             image, card=card, modules=("SIO2MAN", "MCMAN", "MCSERV"))
         sio2sim.run(self.cpu, 300_000)
         server = fsvcheck.findServer(self.bus, SID)
         self.dispatch = le32(self.bus.ram, server + 4)
         self.request = le32(self.bus.ram, server + 8)
-        self.runner = sio2sim.Runner(self.bus, self.cpu, exports, idle)
+        self.runner = sio2sim.Runner(self.bus, self.cpu, exports)
 
     def call(self, fno: int, words: list[int], path: bytes = b"") -> int:
         packed = bytearray(0x20)

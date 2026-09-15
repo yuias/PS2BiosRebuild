@@ -94,11 +94,59 @@ class Mechacon(iopsim.Bus):
         super().write(addr, size, value, pc)
 
 
-def boot(image: pathlib.Path, steps: int = 20_000_000):
-    bus = Mechacon(image.read_bytes())
-    cpu = iopsim.Cpu(bus)
-    while cpu.steps < steps and cpu.stop_reason is None:
+# A boot is over when the machine keeps visiting the same few addresses: the
+# idle loop, or -- with no EE to answer it -- SIFMAN's wait for one. Eight
+# windows in a row rules out a delay loop that happens to be counting down.
+SETTLE_WINDOW, SETTLE_WINDOWS, SETTLE_ADDRESSES = 4096, 8, 8
+SETTLE_LIMIT = 5_000_000
+
+# The IOP's scratchpad: nothing in the image uses it, so it can hold the stack
+# of the one call made before the harness has a stack of its own.
+BOOTSTRAP_STACK = 0x1F8003F0
+STACK_BYTES = 0x4000
+
+
+def settle(cpu, limit: int = SETTLE_LIMIT) -> None:
+    previous: set[int] | None = None
+    window: set[int] = set()
+    repeats = 0
+    while cpu.stop_reason is None:
+        if cpu.steps >= limit:
+            raise SystemExit(f"the boot had not settled after {limit} steps "
+                             f"(pc {cpu.pc:#010x})")
         cpu.step()
+        window.add(cpu.pc)
+        if cpu.steps % SETTLE_WINDOW == 0:
+            if window == previous and len(window) <= SETTLE_ADDRESSES:
+                repeats += 1
+                if repeats == SETTLE_WINDOWS:
+                    return
+            else:
+                repeats = 0
+            previous, window = window, set()
+    raise SystemExit(f"boot stopped: {cpu.stop_reason}")
+
+
+def giveStack(bus, cpu) -> None:
+    """Every `call` borrows the thread the boot left running, and that may be
+    the idle thread, whose stack is 0x200 bytes -- a module load on it reaches
+    past the base into the thread table below. So calls run on a stack the
+    harness allocates, once, from the IOP's own heap."""
+    cpu.harness_stack = BOOTSTRAP_STACK
+    table = findExports(bus, "sysmem")
+    allocate = int.from_bytes(bus.ram[table + 0x14 + 4 * 4:
+                                      table + 0x18 + 4 * 4], "little")
+    base = call(cpu, allocate, (0, STACK_BYTES, 0))
+    if base == 0:
+        raise SystemExit("no heap for the harness's stack")
+    cpu.harness_stack = base + STACK_BYTES - 16
+
+
+def boot(image: pathlib.Path, machine=None):
+    bus = (machine or Mechacon)(image.read_bytes())
+    cpu = iopsim.Cpu(bus)
+    settle(cpu)
+    giveStack(bus, cpu)
     return bus, cpu
 
 
@@ -121,6 +169,8 @@ def call(cpu, entry: int, args, steps: int = 2_000_000) -> int:
     for index, value in enumerate(args):
         cpu.r[4 + index] = value & 0xFFFFFFFF
     cpu.r[31] = 0
+    if getattr(cpu, "harness_stack", None) is not None:
+        cpu.r[29] = cpu.harness_stack
     cpu.pc, cpu.next_pc = entry, entry + 4
     taken = 0
     while cpu.pc != 0 and taken < steps and cpu.stop_reason is None:

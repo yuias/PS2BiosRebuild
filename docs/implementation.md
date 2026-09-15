@@ -253,7 +253,12 @@ the thread table that ends where that stack begins; and the boot stops
 on the idle loop's delay slot, so a call that restores the program counter but
 not the "in a delay slot" state has the next interrupt resume past the branch
 and the idle thread fall off its loop into `ExitThread`. The helper now keeps
-the second, and `sio2sim` gives every call a stack of its own.
+the second, and gives every call a stack it allocates once from the IOP's
+heap. The same change ended the checkers' boots where the boot ends -- when
+the machine has visited the same few addresses for eight windows in a row,
+the idle loop or `SIFMAN`'s wait for an EE -- rather than after a fixed 20 or
+60 million steps, which took the four older checkers from about 110 seconds
+to about 10.
 
 **The screen with no disc in the drive is a menu now.** Three entries, one of
 which does something: start what is in the drive, show what this build is,
