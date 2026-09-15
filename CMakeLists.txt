@@ -356,6 +356,14 @@ add_custom_target(check
     # configuration record and the NVM have no other witness.
     COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/fsvcheck.py" "${PS2_IMAGE}"
+    # IOP-14 and IOP-15: SIO2MAN and the drivers above it are loaded on
+    # request, never by the boot, and their frames are invisible to an RPC
+    # trace -- so they are loaded and driven against a modelled serial
+    # interface with a controller and a card behind it.
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/padcheck.py" "${PS2_IMAGE}"
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/mccheck.py" "${PS2_IMAGE}"
     DEPENDS "${PS2_IMAGE}" reset.elf excepman.elf intrman.elf
     USES_TERMINAL
     COMMENT "Judging the image against docs/spec/")
