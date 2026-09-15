@@ -1056,31 +1056,43 @@ instruction; the address sweep at three bases is byte-identical.
 
 **`IOPTTY` keeps that console across a title's reboot -- the same deviation,
 one module further.** A title's reboot merges its own modules over ours
-(`docs/analysis/45`), and both `STDIO` and `IOMAN` come from the disc: the
-printf above is replaced by the reference chain, `printf` through `IOMAN`'s
-own `tty:` device to `sysmem` ordinal 14, which forwards to a hook nothing
-installs. `IOPTTY` is a `rom0` module of ours that installs one, formatting
-through the same `SYSCLIB` ordinal 18 and storing at the same address. It
-carries no library and no name any source the merge opens uses, so `rom0`'s
-copy is always the candidate that wins. It is on both boot lists, and at a
-cold boot it changes nothing, because no module of ours calls ordinal 14.
+(`docs/analysis/45`), and both `STDIO` and `IOMAN` come from the disc. The
+disc's `printf` formats into a buffer and writes descriptor 1 through `IOMAN`
+ordinal 7, and `IOMAN`'s own entry opens descriptors 0 and 1 on a `tty`
+device it registers itself, whose seventeen operations all return 0. So every
+line is accepted and dropped. The reference ROM's `IOMAN` does the same with
+its own copy of that device, which is the whole of why the reference is
+silent.
 
-**What that paragraph claimed and this one corrects: the disc's `printf` does
-not arrive.** `IGREETING` was the probe, because it is on both boot lists and
-prints one line unconditionally. Made to print through both paths at once, it
-shows `sysmem` ordinal 14 arriving on the cold boot **and** after the reboot,
-and `stdio` ordinal 4 arriving only on the cold boot. So the chain above --
-the disc's `STDIO` reaching ordinal 14 through `IOMAN`'s `tty:` -- does not
-close on this machine: something between the disc's `printf` and the hook
-drops the line, and `tty:` having no device behind it is the likely end of it.
+`IOPTTY` is a `rom0` module of ours that removes that device, registers a
+`tty` whose `write` stores each byte at the console address, and closes and
+re-opens descriptors 0 and 1 on it. The re-open is the part that matters: a
+descriptor keeps the device it was opened on, and `STDIO` opens nothing of its
+own, so registering the device alone would leave `printf` on the silent one.
+The order is forced too -- `IOMAN` refuses a second device of the same name,
+and a descriptor is the lowest free slot, so both closes come before both
+opens. The disc's `printf` puts a carriage return before each newline; the
+device drops it, because the console already ends a line on the newline and
+our own `STDIO` never sends one.
 
-The cost is not the banner. It is that **every disc module that reports a
-failure through `printf` is silent after the reboot**, which is the one place
-those reports are worth most -- the two walls this file opens by describing,
-`EZMIDI`'s and `CRI_ADXI`'s, were both messages written into a stub. Modules
-that use `Kprintf` are unaffected, which is why the title's own drivers are
-still heard. `IGREETING` therefore imports ordinal 14 rather than the ordinal
-4 the reference's own copy uses.
+It also installs the hook `sysmem` ordinal 14 forwards to, which is where
+`IOMAN`'s own error messages go. It carries no library and no name any source
+the merge opens uses, so `rom0`'s copy is always the candidate that wins, and
+it loads after `IOMAN` on both boot lists. At a cold boot our `IOMAN` has no
+`tty` to remove and nothing writes descriptor 1, so it changes nothing there
+but two descriptor slots.
+
+**This corrects what the file said before.** It described the disc's chain as
+`printf` through `IOMAN`'s `tty:` to `sysmem` ordinal 14, and expected the
+hook alone to close it. `IOMAN` calls ordinal 14 only for its own error
+messages; the device behind `tty` was never a forwarder. `IGREETING` was the
+probe that showed the chain did not close -- `stdio` ordinal 4 arriving only
+on the cold boot -- and is the check that it now does: it prints through
+`stdio` ordinal 4 again, as the reference's own copy does, and its line
+appears on both boots. With it, every disc module's `printf` is back after
+the reboot -- the loader's own trace of each module it loads, and the sound
+drivers' banners and command traces that the two walls this file opens by
+describing were written into.
 
 **`EnableIntr`'s bank-1 path writes DICR2 as the reference does.** IOP-2c2:
 the reference writes that register in *both* DMA paths -- in bank 1 it puts
