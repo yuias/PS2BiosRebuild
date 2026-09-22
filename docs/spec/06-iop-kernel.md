@@ -3,8 +3,9 @@
 Derived from `docs/analysis/37-iop-interrupts.md` (EXCEPMAN and INTRMAN),
 `38-iop-threads.md` (THREADMAN), `39-iop-file-layer.md` (IOMAN, ROMDRV,
 MODLOAD, LOADFILE), `40-sio2man.md` (SIO2MAN's start-up), `54-padman.md`
-(the controller driver above it) and `55-mcman.md` (the card driver beside
-it).
+(the controller driver above it), `55-mcman.md` (the card driver beside
+it), and `45-iop-reboot.md` with `51-udnl-staging.md` (the reboot merge,
+`UDNL`).
 
 This covers the IOP-side kernel services above `SYSMEM`/`LOADCORE`
 (`docs/spec/02-module-abi.md`): exception and interrupt delivery, the thread
@@ -2239,3 +2240,97 @@ descriptor's DMA arguments, so a failure here is as likely to be in the
 serial module or the transfer controller as in the driver. Judge the batch
 before judging the card: the status word's `0x1000`, then the set-page
 reply's `0x5a`, then the chunk exclusive-ors.
+
+## IOP-16: The reboot merge (UDNL)
+
+Derived from `docs/analysis/45` §2 and `docs/analysis/51` §4, §4.1.
+
+`UDNL` is the module a reboot's `MODLOAD` mode-2 callback loads; it is
+entered like any other boot-list module (IRX-12), and it produces the same
+kind of boot-record block and module list `docs/spec/03-boot-chain.md`
+BOOT-8c and BOOT-8d already fix the shape of, parsing BOOT-9's grammar plus
+two directives of its own. What is specific to `UDNL` is how it picks, name
+by name, which of several candidate archives supplies each module -- a
+question a cold boot never has to ask, since a cold boot has exactly one
+archive.
+
+**IOP-16a — sources, and their registration order.** `UDNL` is entered per
+IRX-12, with the reboot's command line as its `argv`; every `argv` token
+names a source archive, opened in command-line order. rom0's own ROM window
+is always a source besides, found by the same self-locating scan that finds
+the boot block, whether or not anything on the command line names it. rom0
+is the **first**-registered source, and the command line's sources follow it
+in order.
+
+**IOP-16b — the name key.** A name key is a token's first ten bytes, cut at
+the first byte `<= 0x20`, NUL-padded to ten when shorter. Resolution matches
+this key against an entry's ten-byte `ROMDIR` name (ARC-9).
+
+**IOP-16c — the version compared, and what stands in for a missing one.**
+The version compared is the candidate entry's own `EXTINFO` type-`0x02`
+record (ARC-6b); no ELF header -- neither `.iopmod` nor an export table -- is
+read on this path, and ARC-6c is why nothing is lost by that: the reference
+keeps an `EXTINFO` version consistent with the module's own, so reading one
+stands in for the other. An entry with no such record, or one drawn from an
+archive with no `EXTINFO` at all, **compares as version 0** and remains a
+candidate rather than being dropped.
+
+**IOP-16d — the resolution.** Sources are walked from the **last**
+registered to the **first**; the first name match is taken unconditionally,
+and a later candidate replaces the standing one only on a **strictly
+greater** version. Two consequences follow, both required of a rebuild: a
+tie resolves to the **later-registered** source, and since 0 is not greater
+than anything, an unversioned copy in a later source loses to a versioned
+copy in an earlier one, while two unversioned copies resolve to the
+later-registered one regardless of order. A name no source carries aborts
+the reboot -- BOOT-9a's rule, applied one level up.
+
+**IOP-16e — a separate, version-blind lookup for the load order.**
+`IOPBTCONF` itself, and `!include`'s argument, are resolved by a
+**different** lookup: the first match in that same last-to-first order, with
+no version compare at all. Because rom0 is always in the pool and always
+carries an `IOPBTCONF`, this lookup cannot fail in practice; a title's image
+carrying none of its own is the retail case, and rom0 supplies the order.
+
+**IOP-16f — the grammar.** BOOT-9's, plus `!addr <hex>` (appends BOOT-8d's
+tagged entry) and `!include <name>` (resolves a name through IOP-16e and
+recurses into the list found there). `UDNL`'s own tokeniser ends a token at
+any byte below `0x20`, confirmed directly in its parser rather than inferred
+from the keyword literals alone -- the same bound BOOT-9 states. A space is
+therefore part of a token, not a separator, so a directive and its argument
+(`!addr 800`) are one token; a rebuild may recognise and skip either
+directive, but **must not** resolve a directive's argument as a module name.
+`@` and `#` behave as BOOT-9 states.
+
+**IOP-16g — the output.** One BOOT-8d word per name, the address of the
+winning entry's file image where it already lies, terminated by a zero word;
+and a BOOT-8c block whose mode is `3`, whose command line is `0`, and whose
+reserved region covers the source images the staged kernel will load its
+modules out of. Nothing is copied per module and no archive is rebuilt.
+
+**IOP-16h — what this section does not pin.** In the shape of IOP-15i: where
+the merge's own working buffer is allocated and by which `sysmem` ordinals;
+whether `!addr`/`!include` are acted on rather than skipped; a reduction of
+the visible source count per `!include` nesting level; a silent refusal of a
+source path beginning `mc`/`hd`/`net`/`dev` followed by a digit; a `-v`
+verbosity token; and two reserved ROM-window slots in the source table, one
+for rom0 and a second this reference build never fills. Each is recorded
+here as reference behaviour a rebuild may reproduce, not as an obligation --
+the observable requirement is only the registration order IOP-16a states.
+
+### Verification
+
+**`tools/iopmerge.py --check` is the retail gate**, in `ninja -C build
+check` on a checkout carrying the reference assets: it reads
+`assets/SCPH-50000.bin` and the disc image, runs the merge over rom0 and the
+disc's nested archive, and checks the winning set and the four spot-checked
+versions against the reference build.
+
+**`tools/iopmerge.py --self-check` is the gate for IOP-16c's and IOP-16d's
+edge cases** -- a version tie and an entry with no `EXTINFO` record -- which
+no retail input produces. Its archives are built by the tool itself, in
+memory, so it runs on a checkout with no reference image and no disc.
+`src/iop/udnl.cpp` is judged by agreement with that same model, IOP-16 and
+`--self-check` together, rather than by execution: no simulator in this
+repository runs it, and no retail input reaches either edge case to exercise
+it directly.
