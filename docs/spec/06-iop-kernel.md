@@ -2168,7 +2168,7 @@ and the value with every bit set ends the chain. Entries are 512 bytes, two
 to a cluster, and a directory's own length field says how many of its slots
 are in use.
 
-**IOP-15g — the smallest export surface.** Three entries carry the whole
+**IOP-15g — the smallest export surface.** Four entries carry the whole
 question, and a rebuild that implements only these has a driver a service can
 use:
 
@@ -2176,6 +2176,7 @@ use:
 |---|---|---|
 | 5 | `detect(port, slot)` | IOP-15c |
 | 12 | `getdir(port, slot, path, mode, max, out)` | how many entries it wrote |
+| 38 | `free(port)` | how many clusters are free; 0 when none, when the port is not mounted, or when the card is not this format |
 | 39 | `type(port)` | 0 none, 1 older format, 2 this one |
 
 Two more are needed beneath them, the page read and the error-correcting
@@ -2194,23 +2195,58 @@ the `fno` and refuses seventeen or more; it answers with a fixed four-byte
 area holding the driver's return, not with the request buffer.
 
 - **`fno 0x78`** is "what is in this slot": the request's words 1 and 2 are
-  the port and the slot, word 3 asks for the type, word 4 for the free-space
-  count, and word 7 is the EE address to deliver a `0x40`-byte record to. The
-  service calls detect, then the type and the free-space entry points if
-  asked, sends the record, and answers detect's code.
+  the port and the slot, word 3 asks for the type, word 4 for the
+  free-cluster count, and word 7 is the EE address to deliver a `0x40`-byte
+  record to. The service calls detect, then the type entry point if word 3 is
+  set, and the free-cluster entry point (IOP-15j) if word 4 is set **and
+  detect answered -1 or above**. The record is `{type at +0, free clusters at
+  +4}`; its third word is not written in this build. The service sends the
+  record and answers detect's code -- the reference's own "answer 38's code
+  when it is negative" branch is dead, since export 38 clamps before it can
+  return one.
 - **`fno 0x76`** is "list a directory": words 0 to 4 are port, slot, mode,
   how many entries, and the EE address; the path follows at `+0x14`. The
   reference asks the driver for **one entry per call** and sends each
   `0x40`-byte record separately, advancing the address. It answers the number
   sent.
 
+**IOP-15j — the free-cluster count (export 38).** The walk counts entries
+over `[0, bound)` by the same two indirections IOP-15f's chain lookup uses:
+the superblock's indirect list, then the table cluster it names, 256 entries
+to a cluster. An entry whose top bit is set is in use and is skipped; any
+other entry is free. The answer is the count when at least one entry was
+free, **-3** when none was, and a failed cluster read's own code otherwise --
+and **export 38 clamps any of those three that is negative to 0**. The
+consequence is worth stating plainly: a caller cannot tell "no free
+clusters" from "no card" from this ordinal alone, and a rebuild must keep
+that ambiguity rather than resolve it, since it is the reference's own
+behaviour.
+
+The bound is the card's advertised capacity -- the superblock's own cluster
+count -- rounded down to a whole thousand, plus one, clamped so it cannot run
+past the card's own allocatable range (the cluster count minus the first
+allocatable cluster). The reference reaches the same number by a different
+route: it scans absolute clusters upward from the first allocatable one,
+counting only those whose erase block is absent from the superblock's
+bad-block list, until the count reaches that same target or the card's own
+cluster count is exhausted. The two derivations agree on a card with no bad
+erase block inside the range; a rebuild that skips the bad-block exclusion is
+a recorded deviation (`docs/implementation.md`).
+
+The reference starts this walk at an allocation cursor that only its own
+claim (allocate) path moves. A rebuild with no write path counts the whole
+table every time, because that cursor never leaves zero; a rebuild that adds
+a write path must move the cursor the same way, or this ordinal stops
+counting the whole table.
+
 **IOP-15i — what this section does not pin.** The cluster cache, the
-memoised chain, the handle table, the filesystem device the driver registers
-with the file manager, and the service's thread count are all *how* the
-reference gets there. A rebuild that produces the same frames in the same
-order and the same answers satisfies IOP-15 without any of them. The
-filesystem device in particular is worth having only if something wants to
-reach a card by path rather than through the service.
+memoised chain, the free-cluster walk's level caching, the handle table, the
+filesystem device the driver registers with the file manager, and the
+service's thread count are all *how* the reference gets there. A rebuild
+that produces the same frames in the same order and the same answers
+satisfies IOP-15 without any of them. The filesystem device in particular is
+worth having only if something wants to reach a card by path rather than
+through the service.
 
 ### Verification
 
@@ -2241,6 +2277,25 @@ descriptor's DMA arguments, so a failure here is as likely to be in the
 serial module or the transfer controller as in the driver. Judge the batch
 before judging the card: the status word's `0x1000`, then the set-page
 reply's `0x5a`, then the chunk exclusive-ors.
+
+**The free-cluster count** is judged by asking the driver about two cards the
+checker itself built and comparing its answer, at record offset `+4`, with
+what the builder knows it laid down. The checker's built cards carry the
+formatter's own free markers out to the same tail the real images do, past
+the arithmetic bound and short of the card's true end, so a driver counting
+to the wrong bound answers a different, larger count than the builder
+expects -- the gap is what makes a wrong bound visible rather than
+coincidentally invisible. The checker's own reader, walking the same table by
+the same two indirections, is a second witness on `--card`'s real image, but
+is not an oracle for the reference's own answer there: that card's true
+free-cluster count is not known independently of this rebuild. Not judged:
+the reference's own `R+0x170` at runtime (no trace of it was taken, so the
+bound rests on the arithmetic derivation above, not a register read); the
+bad-block exclusion (no card built or read for this work is known to carry
+one, but the real images' own list was not read); and the `-3` answer and the
+read-failure code, both erased by ordinal 38's clamp before they can reach a
+caller and, for the read failure, unreachable anyway since the simulated card
+never fails a read.
 
 ## IOP-16: The reboot merge (UDNL)
 

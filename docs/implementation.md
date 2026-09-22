@@ -203,9 +203,10 @@ distinction is visible rather than guessed at.
 
 **The memory card is the menu's second real entry.** `src/iop/mcman.cpp`,
 `src/iop/mcserv.cpp` and `src/ee/card.cpp` are `spec/06` IOP-15, and the
-question they answer is the whole of it: is a formatted card in the slot, and
-what is in its root directory? Nothing writes, creates, deletes or formats,
-and the older card format is not supported at all.
+question they answer is the whole of it: is a formatted card in the slot,
+what is in its root directory, and how much room is left on it? Nothing
+writes, creates, deletes or formats, and the older card format is not
+supported at all.
 
 - **This is the archive's first user of the serial transfer descriptor's DMA
   arguments.** The controller driver pushes its command bytes one at a time
@@ -229,6 +230,17 @@ and the older card format is not supported at all.
   the other processor busy enough that the thread never runs at all, and the
   bind then fails for as long as it is retried. A short pause between attempts
   fixes it; sixty-four attempts with one are more than enough.
+- **The free-cluster bound skips the reference's bad-block exclusion.** The
+  reference derives how far its free-cluster walk runs by scanning the card
+  from its first allocatable cluster and skipping any whose erase block is on
+  the superblock's own bad-block list, stopping once it has counted the
+  card's capacity rounded down to a whole thousand plus one. This program
+  reads that target directly out of the superblock's cluster count instead of
+  scanning for it. The two agree on a card with no bad erase block in range;
+  on one that has such a block, the reference has to walk further to still
+  count that many good clusters, so its own bound ends up larger than the
+  number this program computes, and the free-cluster count this program
+  reports would undercount by however many clusters that difference covers.
 - **A slot the emulator leaves empty is not empty.** Both emulators present a
   card whatever the host has: with no image behind it, the flash reads as
   every bit set, which is a genuine unformatted card and is reported as one.

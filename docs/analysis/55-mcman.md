@@ -4,10 +4,10 @@ Reference module `MCMAN` (unprefixed, `.iopmod` version **1.01**, export tag
 `mcman` v1.01, 43 entries; entry `0x128`, gp `0x13a50`, text `0xb7f0`, data
 `0x270`, bss `0x13bf0`). Scope: exactly what a rebuild needs so that the EE can
 learn whether a formatted PS2 memory card is in a slot and read its root
-directory. Writing, creating, deleting, formatting, the FAT allocation path,
-PS1-format cards, the ECC algorithm itself, `MCSERV`'s request layouts beyond
-§5, and `XMCMAN` beyond one line are out of scope and were not read; §6 lists
-the regions never entered.
+directory. Writing, creating, deleting, formatting, the FAT allocation path
+(beyond §4.6's counting half), PS1-format cards, the ECC algorithm itself,
+`MCSERV`'s request layouts beyond §5, and `XMCMAN` beyond one line are out of
+scope and were not read; §6 lists the regions never entered.
 
 ```sh
 python3 tools/romdir.py assets/SCPH-50000.bin --extract <outdir>          # outside the repo
@@ -89,7 +89,7 @@ Python reader rather than with any of this binary's code.
 | `+0x2c` | pages per erase block, u16 | 16 |
 | `+0x30` | clusters on the card, u32 | 8192 |
 | `+0x34` | first allocatable cluster, u32 | 41 |
-| `+0x38` | last allocatable cluster, u32 | 8135 |
+| `+0x38` | u32; **not** the free-cluster walk's bound (§4.6) — what it names is open | 8135 |
 | `+0x3c` | the root directory's cluster, u32, relative to `+0x34` | 0 |
 | `+0x40` | two spare erase blocks, u32 each | 1023, 1022 |
 | `+0x50` | the indirect-FAT cluster list, u32 each, zero-terminated | one entry: 8 |
@@ -197,7 +197,7 @@ of superblock page 0 (§4.3); the driver's own state follows:
 | `+0x15c` | clusters per erase block | `0x27b0` |
 | `+0x160` | **mounted**: 0 unknown, 1 mounted, -1 set by `0x2e10` (a path not read, plausibly format) | `0x2acc` (1), `0x12ec` (0), `0x2eb4` (-1) |
 | `+0x164`, `+0x168` | current directory (cluster, entry index) — seeded **from the still-zeroed record**, so 0/0 | `0x27b0`, chdir |
-| `+0x16c`, `+0x170` | allocation-scan cursor and bound | `0x27b0`, `0x2dec` |
+| `+0x16c`, `+0x170` | the allocate path's hint (a cursor only a write path moves) and the free-cluster walk's bound (§4.6) | `0x27b0`, `0x2dec` |
 
 ## 2. Card detection and the authentication order
 
@@ -418,11 +418,13 @@ first if dirty — write path) and filled with `R+0x2a` page reads at
    cluster 0** (§4.4): failure -> **-46**; `strcmp(e+0x40, ".")` differs ->
    **-2**.
 8. The same for entry 1 and `..`: failure -> **-45**; mismatch -> **-2**.
-9. `R+0x160 = 1`, `R+0x150 = 2`; then a scan from **`+0x34`** upward over
-   roughly `+0x30` clusters that skips clusters whose erase block appears in
-   the 16-word list at **`+0xd0`** (`0x2d0c`-`0x2dd8`) and stores the bound in
-   `R+0x170`. That bound feeds export 38 (free clusters); not part of the
-   read path.
+9. `R+0x160 = 1`, `R+0x150 = 2`; then a scan (`0x2cbc`-`0x2dec`) from
+   **`+0x34`** upward, counting clusters whose erase block is **not** named in
+   the 16-word list at **`+0xd0`**, that stops once the count reaches
+   `(+0x30 / 1000) * 1000 + 1` or the cursor reaches `+0x30`, and stores how
+   far the walk advanced past `+0x34` in `R+0x170`. §4.6 has the full
+   arithmetic and what that bound feeds — export 38, free clusters; not part
+   of the read path.
 
 So "not formatted" (-2) is any of: page 0 uncorrectable after five reads, the
 identifier prefix mismatch, or either of the first two root entries not being
@@ -461,6 +463,85 @@ same shape as `+0x08` (the ground-truth table does not list it; MCMAN copies
 it as the second timestamp), `+0x20` attributes, `+0x40` name (compared with
 the pattern by the `?`/`*` matcher `0x37c`).
 
+### 4.6 The free-cluster count (export 38, `0x3a18`)
+
+Export 38 (`0x234`) answers 0 when `R+0x160` is clear (no mounted card).
+Otherwise it switches on the type byte `R+0x150`: type 0 answers 0; types 1
+and 3 call the older-format routine `0x890c(p, 0)`; type 2 calls
+`0x3a18(p, 0)`. Whatever any of those three returns, **a negative result is
+turned into 0** before export 38 returns (`0x2b8`-`0x2c0`).
+
+`0x3a18(port, claim)` is one routine with two jobs: with `claim` zero it
+counts free clusters, with `claim` nonzero it allocates the first one it
+finds (writes `-1` into that entry, marks the cached cluster dirty, and
+records the cluster at `R+0x16c`). Only the counting half was read.
+
+The walk (`0x3a60`-`0x3c30`): the cursor starts at `R+0x16c` and runs while
+it is below the bound `R+0x170`; a cursor already at or above the bound
+skips the loop body entirely. `R+0x158`, always `0x100`, is the number of
+entries a cluster holds. Entry `n` is reached the same way the chain walk of
+§4.4 reaches one: the superblock's indirect list at `R+0x50` indexed by
+`n / (0x100 * 0x100)`, the cluster that names to give the table cluster
+indexed by `(n / 0x100) % 0x100`, and the entry at `n % 0x100`. The reference
+reloads a level only when the cursor crosses its boundary or on the first
+iteration (`0x3ab4`-`0x3abc`); that caching is an optimisation, not
+behaviour.
+
+The test (`0x3bf8`, on the entry loaded at `0x3bf0` — `rec->data + (n % 0x100)
+* 4`, `rec` being the table-cluster record `0xa278` just filled): an entry
+whose top bit is set is in use and is skipped (jumps past the free-handling
+code to the next iteration at `0x3c24`); any other entry falls into that
+code and counts as free (and, on the claim path only, is where the
+allocation lands).
+
+The three answers (`0x3c20`-`0x3c48`): the count when at least one cluster
+was free; **-3** when none was (a cursor that starts at or past the bound
+falls straight into this case too, since it never enters the loop); and, on
+a failed cluster read, that read's own error code (`0xa278`'s answer, tested
+at `0x3b08`) — all three ahead of export 38's clamp, which is the only place
+a negative one is turned into 0.
+
+`R+0x16c` is the allocate path's hint. With no write path in this rebuild it
+never leaves the value the mount gives it (0), so counting from it counts
+the whole table; that stops being exact the day a write path lands and
+starts moving it.
+
+**The bound, `R+0x170`: the mount's own scan, not `+0x38`.** Read from
+`0x2cbc`-`0x2dec`, the tail of the mount (§4.3 step 9): it takes the card's
+cluster count from `R+0x30` (already copied from the superblock), divides it
+by 1000 (the multiply-by-a-magic-constant-and-take-the-high-word idiom,
+`0x2cc8`-`0x2cf0`), and takes `quotient * 1000 + 1` as a target (`0x2d04`).
+It then walks absolute clusters upward from `R+0x34`, the first allocatable
+one, while the cursor stays below `R+0x30` and the running count stays below
+the target; each cluster's erase-block index (`cursor / R+0x15c`) is looked
+up against the 16-word bad-block list at `R+0xd0`, and only a cluster whose
+erase block is absent from that list adds to the running count
+(`0x2d24`-`0x2ddc`). Once the walk stops, `R+0x170` is stored as
+`cursor - R+0x34` (`0x2de0`-`0x2de8`) — a **relative** cluster index, the
+same space the counting cursor is in.
+
+On the standard card (`+0x30` = 8192) the target the arithmetic gives is
+`8192 / 1000 * 1000 + 1 = 8001`. That equals `R+0x170` only if the walk skips
+no cluster — no trace of the register's own runtime value was taken this
+session, so calling it 8001 on either real image is an inference from the
+arithmetic, not a reading of `+0xd0`'s contents; a card with even one bad
+erase block inside the range would need extra cursor steps to reach the same
+target, pushing the stored bound above 8001.
+
+**`+0x38` is not this bound.** It reads 8135 on both real images (§0.1), and
+the two numbers do not describe the same thing: the allocation-table entries
+from 8001 to 8134 read `0x7fffffff` — the free marker of §0.1's FAT
+description — on both images, and only entries at 8135 and beyond read
+`0xffffffff`. (That the marker is there is a reading off both images; that
+the formatter put it there is an inference — the format routine `0x11b0` is
+in §6's never-entered list, so nothing here traces who wrote it.) A driver
+that counted up to `+0x38` would therefore answer 134 more free clusters
+than one that counts up to the scan's bound: 8134 against 8000 on the
+freshly formatted image, 7505 against 7371 on the one with a save — plausibly
+the "about 8000 free KiB" figure a user would recognise, since a cluster is
+1 KiB, though that reading is not itself checked against anything on-screen
+here. What `+0x38` is for is left open.
+
 ## 5. The smallest useful export surface
 
 ### 5.1 Exports and argument shapes
@@ -488,7 +569,7 @@ the pattern by the `?`/`*` matcher `0x37c`).
 | 29, 30 | `0x6f38`, `0x6d44` | no | PS1 page read/write |
 | 36 | `0x124c` | yes | unformat: detect, then `R+0x160 = 0` |
 | 37 | `0x9710` | yes | returns 0, does nothing |
-| 38 | `0x234` | yes | free clusters: 0 unless `R+0x160`, else the scan `0x3a18`; -3 when none |
+| 38 | `0x234` | §4.6 | free clusters: 0 unless `R+0x160`, else the type switch's routine (`0x3a18` for type 2); -3 when none, a read error's own code otherwise — **either negative result is clamped to 0** before it leaves |
 | **39** | `0x1fc` | yes | `type(port)` -> `R+0x150`: 0 none, 1 PS1, 2 PS2, 3 |
 | 40 | `0x224` | yes | `set_ps1_flag(v)` -> the `.data` word `0xb890` (1 at load) |
 
