@@ -93,6 +93,51 @@ pseudo-device (`DelDrv("tty")`, `AddDrv(&ttyDescriptor@0x1360)`, opens
 `return&3` convention, being a statically-present core module rather than one
 that opts into staying resident.
 
+### The console device, and the gate the disc's IOMAN puts in front of it
+
+The install is a routine of its own at `0x50`, called from the entry with its
+argument `0`, and the argument is a direction: `DelDrv("tty")` runs either
+way, and a **zero** argument goes on to `AddDrv(&ttyDescriptor@0x1360)` and to
+`0x98`, which opens the device twice to claim descriptors 0 and 1. A non-zero
+argument stops after the removal. So the one routine both installs the console
+and takes it away, and rom0's `IOMAN` 1.02 only ever installs.
+
+**The device accepts and drops.** Its ops table at `0x131c` is seventeen
+copies of one address, `0xe84`, which sets `$2` to zero and returns. Every
+operation, `write` among them, succeeds and does nothing. A descriptor keeps
+the device it was opened on, so descriptors 0 and 1 stay on that device until
+something reopens them — which is why replacing the *driver* alone leaves a
+`printf` still going nowhere.
+
+**The disc's `IOMAN` 2.03 exports the same routine as ordinal 23 (`0x124`),
+and gates it on a boot record.** It calls `QueryBootMode(3)` first; if that
+answers a record, it reads the record's **first extra word** and returns at
+once when **bit 2** is set, installing nothing. Otherwise it runs the same
+install-or-remove the argument selects.
+
+**That gate can never close on a retail boot, because nothing publishes key
+3.** Boot records are only ever written by `LOADCORE`: `0x3F0` holds the
+table and `0x3F4` the append cursor, and the only code in either archive that
+touches either address is `LOADCORE`'s own — its entry, which publishes the
+boot mode as key 4 and the command line as key 5, and its ordinal 13, the
+append call. **No module imports ordinal 13**, in rom0's 91 files or in the
+title's `IOPRP310.IMG`, and the disc's own `LOADCORE` 2.06 publishes the same
+two keys as rom0's 1.01. So `QueryBootMode(3)` answers 0 on a cold boot and
+after a title's reboot alike, and the disc's `IOMAN` installs its console
+every time. Key 3 is a channel the ABI has and a retail image never uses —
+`EECONF`, `SIFINIT` and `SIFCMD` read it and so take their default path.
+
+```sh
+python3 tools/romdir.py assets/SCPH-50000.bin --extract <outdir>
+for m in <outdir>/*; do python3 tools/irxinfo.py "$m" --imports; done   # no loadcore 13
+python3 tools/irxinfo.py <outdir>/IOMAN --dump-load <outdir>/IOMAN.text
+python3 tools/romdis.py <outdir>/IOMAN.text --cpu iop --vma 0          # 0x0, 0x50, 0x98
+```
+
+A rebuild therefore owes the console a device whose `write` writes, and owes
+descriptors 0 and 1 a reopen after it replaces the device — registering the
+driver is not enough on its own.
+
 ### The device descriptor and its ops table
 
 `AddDrv` (ord 20, `0xe8c`) takes an `iop_device_t*`, keeps the **pointer**
