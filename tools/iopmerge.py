@@ -78,9 +78,10 @@ DEFAULT_ISO = REPO_ROOT / "assets" / "SLPS-25918.iso"
 
 ISO_SECTOR = 2048
 
-# BOOT-9 / analysis/45's richer UDNL grammar: '@' sets the base load address,
-# '#' is an unused directive (BOOT-9b), and UDNL additionally recognises
-# "!addr " / "!include " lines. None of a plain name, so none is a module.
+# BOOT-9's grammar: '@' sets the base load address, '#' is a comment (its
+# skip runs to the end of the line, since a space doesn't end a token), and
+# IOP-16f's UDNL additionally recognises "!addr " / "!include " tokens. None
+# of a plain name, so none is a module.
 BOOTCONFIG_SKIP_PREFIXES = ("@", "#", "!")
 
 
@@ -198,11 +199,27 @@ def entryVersion(source: Source, name: str) -> int | None:
 
 
 def parseBootConfig(text: bytes) -> list[str]:
+    """BOOT-9 / IOP-16f: a token ends only at a byte below 0x20, so a
+    directive and its argument (`!addr 800`) are one token -- `str.split()`
+    would wrongly split on the space inside it and surface the argument as
+    a name. A kept token is then keyed per IOP-16b: cut at the first byte
+    <= 0x20 and clamped to ten bytes, so a trailing space or an over-long
+    name can't break a lookup.
+    """
     names = []
-    for token in text.decode("ascii", "replace").split():
+    i = 0
+    while i < len(text):
+        while i < len(text) and text[i] < 0x20:
+            i += 1
+        start = i
+        while i < len(text) and text[i] >= 0x20:
+            i += 1
+        if i == start:
+            break
+        token = text[start:i].decode("ascii", "replace")
         if token.startswith(BOOTCONFIG_SKIP_PREFIXES):
             continue
-        names.append(token)
+        names.append(token.split(" ", 1)[0][:10])
     return names
 
 
@@ -289,8 +306,10 @@ def synthArchive(label: str, files: list[tuple[str, bytes, bytes]]) -> Source:
 def runSelfCheck(quiet: bool = False) -> int:
     """Assert IOP-16c's and IOP-16d's edge cases -- a version tie, a
     versioned candidate against an unversioned one in either registration
-    order, and two unversioned candidates -- against archives this tool
-    builds itself, so they run on a checkout with no reference image or disc.
+    order, and two unversioned candidates -- and IOP-16b/IOP-16f's
+    directive-token case, against archives (or, for the last, boot-list text)
+    this tool builds itself, so they run on a checkout with no reference
+    image or disc.
     """
     problems: list[str] = []
 
@@ -361,6 +380,28 @@ def runSelfCheck(quiet: bool = False) -> int:
     noslice_new = synthArchive("noslice-new", [("XNAME", b"\0" * 16, b"")])
     check("no-extinfo-slice", "IOP-16c, IOP-16d",
           [noslice_old, noslice_new], order_rom0, "XNAME", "noslice-new")
+
+    # IOP-16b, IOP-16f: `!addr 800` is one token (a token ends only at a byte
+    # below 0x20), so its argument never resolves as a name; a trailing space
+    # and an eleven-byte token are both cut to IOP-16b's ten-byte key; and the
+    # name after a directive is not lost along with it -- the bug this tool
+    # and `src/iop/udnl.cpp` both had before this case existed.
+    directive_text = (
+        "@800\n"
+        "# a comment, skipped whole\n"
+        "!addr 800\n"
+        "AFTERADDR \n"
+        "!include SOMENAME\n"
+        "ELEVENCHARS\n"
+    ).encode("ascii")
+    got_names = parseBootConfig(directive_text)
+    want_names = ["AFTERADDR", "ELEVENCHAR"]
+    if got_names != want_names:
+        problems.append(
+            f"IOP-16b, IOP-16f: directive-token: parseBootConfig -> "
+            f"{got_names!r}, want {want_names!r}")
+    elif not quiet:
+        print(f"self-check: directive-token: {want_names!r} (IOP-16b, IOP-16f)")
 
     if problems:
         for p in problems:

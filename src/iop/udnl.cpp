@@ -314,20 +314,23 @@ uint32_t list_base;
                 continue;
             }
             if (directive(&text[token], length)) {
-                // `!addr ` takes a hex argument and `!include ` a name
-                // (docs/analysis/51 §4); either way whitespace splitting
-                // leaves it as the next token, and skipping it keeps it from
-                // being read as a module name of its own.
-                while (i < list.size && text[i] < 0x20) {
-                    i++;
-                }
-                while (i < list.size && text[i] >= 0x20) {
-                    i++;
-                }
+                // IOP-16f / BOOT-9: a directive and its argument are one
+                // token, because a token ends only at a byte below 0x20 --
+                // the scan above has already consumed `!addr 800` whole, so
+                // there is nothing left of this directive to skip.
                 continue;
             }
+            // IOP-16b: the name key is a token's first ten bytes, cut at the
+            // first byte <= 0x20. A token ends only below 0x20, so a space
+            // inside one is the case the cut is for -- and the copy is
+            // clamped besides, so an eleven-byte-or-longer token still leaves
+            // the name NUL-terminated.
+            uint32_t key = 0;
+            while (key < length && static_cast<uint8_t>(text[token + key]) > 0x20) {
+                key++;
+            }
             for (uint32_t c = 0; c <= kNameLength; c++) {
-                names[name_count][c] = c < length ? text[token + c] : '\0';
+                names[name_count][c] = (c < key && c < kNameLength) ? text[token + c] : '\0';
             }
             name_count++;
         }

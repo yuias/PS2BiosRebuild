@@ -151,19 +151,34 @@ extern "C" {
                 base_address = (base_address << 4) + ps2::archive::hexDigit(text[i]);
                 i++;
             }
+        } else if (c == '!') {
+            // BOOT-9: a directive's argument travels inside its own token --
+            // a token ends only at a byte below 0x20, so `!addr 800` is one
+            // token. Neither retail list carries one (BOOT-9b), so it is
+            // recognised and skipped whole rather than acted on.
+            while (i < list.size && text[i] >= 0x20) {
+                i++;
+            }
         } else if (c == '#') {
-            // BOOT-9b: a directive is not a name.
+            // BOOT-9: a comment. A space does not end a token, so the skip
+            // runs to the end of the line.
             while (i < list.size && text[i] >= 0x20) {
                 i++;
             }
         } else {
             // A module name. Copy the token into the ten-byte, NUL-padded
             // form an entry name has -- ARC-9 resolves it, and BOOT-9a says a
-            // miss aborts the boot rather than skipping the entry.
+            // miss aborts the boot rather than skipping the entry. The key
+            // stops at the first byte at or below 0x20, which is the merge's
+            // rule (docs/spec/06-iop-kernel.md IOP-16b) applied here for
+            // consistency: a token can hold a space, no reference list has a
+            // name that does, and the two parsers should not differ on it.
             char name[kNameLength] = {};
             uint32_t n = 0;
+            bool cut = false;
             while (i < list.size && text[i] >= 0x20) {
-                if (n < kNameLength) {
+                cut = cut || text[i] <= 0x20;
+                if (!cut && n < kNameLength) {
                     name[n++] = static_cast<char>(text[i]);
                 }
                 i++;
