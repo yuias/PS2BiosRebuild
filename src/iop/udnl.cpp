@@ -20,21 +20,25 @@
 // tell the block where `SYSMEM` actually landed, and call `LOADCORE` with the
 // block (BOOT-8c). It does not return.
 //
-// The rule, from §"The merge rule":
+// The rule is `docs/spec/06-iop-kernel.md` IOP-16, which this module is
+// written from:
 //
-// - Every named source is opened, and `rom0` is always one more, unnamed.
-// - `IOPBTCONF` is resolved by name across that pool, newest source first,
-//   and the first one found supplies the **order**. A title's image carries
-//   none, so in practice `rom0`'s does.
-// - Per name, every source is walked and the **strictly greater** version
-//   wins, so the newest source wins ties. The version compared is the archive
-//   entry's own `EXTINFO` type-2 record (`spec/01` ARC-6b), not anything read
-//   out of the ELF -- `docs/analysis/45` reads the compare itself. ARC-6c is
-//   why the two normally agree; where they cannot is the reason it matters
-//   which one is read, since an entry with no such record compares as 0. The
-//   ELF is the wrong place for a second reason: a module's version and the
-//   version of a library it *exports* are independent fields, and `ROMDRV` is
-//   the case where they differ.
+// - IOP-16a: every named source is opened, and `rom0` is always one more,
+//   unnamed and registered first.
+// - IOP-16e: `IOPBTCONF` is resolved by a lookup of its own, the first match
+//   walking the sources last to first and comparing no version, and the list
+//   it finds supplies the **order**. A title's image carries none, so in
+//   practice `rom0`'s does.
+// - IOP-16b, IOP-16c, IOP-16d: per name, every source is walked from the last
+//   registered down, the first match stands, and only a **strictly greater**
+//   version displaces it -- so a tie goes to the later source. The version is
+//   the archive entry's own `EXTINFO` type-2 record (`spec/01` ARC-6b), never
+//   anything read out of the ELF, and an entry with no such record compares
+//   as 0. ARC-6c is why reading one normally stands in for the other. The ELF
+//   would be wrong for a second reason IOP-16c does not carry: a module's
+//   version and the version of a library it *exports* are independent fields,
+//   and `ROMDRV` is the case where they differ.
+// - IOP-16f the grammar, IOP-16g the list and the block this produces.
 //
 // `tools/iopmerge.py` is the same rule in Python, and the two are meant to
 // agree name for name -- which is how this one is judged, there being no
@@ -151,7 +155,8 @@ int _import_stdio_printf(const char *format, ...);
     return false;
 }
 
-// ARC-6c: the version an entry declares, or 0 when it declares none.
+// IOP-16c: the version an entry declares, or 0 when it declares none -- a
+// candidate without one is still a candidate, and loses only to a greater.
 // `IGREETING` and `SIFINIT` are resources rather than modules and carry no
 // version record; the merge rule as read says nothing about them, and every
 // such name has exactly one candidate, so answering 0 decides nothing that
@@ -358,9 +363,11 @@ extern "C" {
 // IRX-12: entry(argc, argv, 0, record). `argv[0]` is this module's own
 // invocation path and `argv[1..]` the rest of the reboot's command line.
 int _module_start(int argc, char **argv) {
-    // `rom0` is index 0 because it is the oldest source, and every walk over
-    // the pool runs from the last index down (docs/analysis/51 §4): the
-    // newest source answers first, and a tie leaves it standing.
+    // IOP-16a's registration order: `rom0` is index 0 because it is the
+    // oldest source, and every walk over the pool runs from the last index
+    // down (IOP-16d), so the newest source answers first and a tie leaves it
+    // standing. The reference keeps a second, never-filled ROM-window slot
+    // above `rom0`'s -- IOP-16h, and nothing here needs it.
     source_count = 0;
     if (!openArchive(kRomSearchStart, kRomSearchEnd, "rom0",
                      sources[source_count])) {
@@ -420,9 +427,10 @@ int _module_start(int argc, char **argv) {
     _import_stdio_printf("udnl: order from %s (%d names)\n", order->label,
                          name_count);
 
-    // §4: the list is one word per name, the address of the winning module's
-    // bytes -- in the buffer for a source a title supplied, in the ROM window
-    // for one `rom0` won. Nothing is copied.
+    // IOP-16d resolves each name and IOP-16g is what comes out: one word per
+    // name, the address of the winning module's bytes -- in the buffer for a
+    // source a title supplied, in the ROM window for one `rom0` won. Nothing
+    // is copied.
     auto *list = reinterpret_cast<volatile uint32_t *>(buffer + kBlockSize);
     uint32_t list_count = 0;
     for (uint32_t n = 0; n < name_count && list_count + 1 < kListMax; n++) {
