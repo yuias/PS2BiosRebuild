@@ -4,25 +4,32 @@ A reimplementation of the PlayStation 2 BIOS, written from a specification
 derived by analysing retail ROM images. The target is a 4 MiB image that an
 emulator accepts in place of a retail BIOS and boots software with.
 
-Status: **the image boots software: an independently built program runs on it, on PCSX2 and PS2e.**
-It builds from source, its IOP boots a kernel of its own — exceptions,
-interrupts, threads, files, a module loader — its EE comes up on our own
-kernel, the two meet across the SIF, and a program built with the PS2SDK
-toolchain runs to its end on it: threads, semaphores, `SifInitRpc`, and
-`SifLoadModule("rom0:SIO2MAN")` answering a module loaded from the archive.
-What is thin is depth: twelve of the boot list's twenty-nine modules exist,
-sixty-eight of the 125 syscall slots are served, and no disc is read yet.
+Status: **the image runs a retail game.** It builds from source, its IOP boots
+a kernel of its own — exceptions, interrupts, threads, files, a module loader —
+its EE comes up on our own kernel, and the two meet across the SIF. On top of
+that it draws a screen, reads its settings out of the console's non-volatile
+memory, reads a controller, lists a memory card and says how much room is left
+on it, and starts what is in the disc drive. A retail title then reboots the
+IOP with its own module image, which is merged over the ROM's by version, and
+plays on the kernel that merge staged.
+
+What is thin is depth. The gate prints the list on every run: 25 of the boot
+list's twenty-nine modules are built, 79 of the 125 EE syscall slots do their
+own work and the rest report themselves, nothing preempts a running thread on
+a timer yet, and of the modules a title loads on request only the four the
+archive holds exist.
 
 Behind that, both CPUs are fully surveyed — the archive format, the boot block,
 all twenty-nine modules of the IOP boot list, and the EE kernel down to the
-arguments of each of its 125 syscalls — and five specifications are written,
+arguments of each of its 125 syscalls — and six specifications are written,
 each with a gate that has been tested in both directions: an archive built from
 `docs/spec/01-rom-archive.md` reproduces both reference images byte for byte,
-every IRX module passes `tools/irxinfo.py --check`, and `tools/iopsim.py`,
-`tools/eesim.py` and `tools/ps2sim.py` boot the IOP, the EE, and the two
-against each other. [`docs/project-state.md`](docs/project-state.md) is the
-working document; [`docs/implementation.md`](docs/implementation.md) is the
-output side.
+every IRX module passes `tools/irxinfo.py --check`, `tools/iopsim.py`,
+`tools/eesim.py` and `tools/ps2sim.py` boot the IOP, the EE and the two against
+each other, and the controller and memory-card drivers are judged against a
+modelled serial interface rather than in an emulator.
+[`docs/project-state.md`](docs/project-state.md) is the working document;
+[`docs/implementation.md`](docs/implementation.md) is the output side.
 
 The method is the same at every step: observations from the reference images go
 into `docs/analysis/` with the command that reproduces each claim, behavioural
@@ -67,6 +74,11 @@ must also stay outside the repository.
 | `tools/mkromver.py` | Write the archive's ROMVER file. |
 | `tools/mkirx.py` | Turn a linked ELF into an IOP module, per `docs/spec/02-module-abi.md`. |
 | `tools/imgcheck.py` | Judge our own built image at the depth the build has reached. |
+| `tools/iopmerge.py` | Model the module merge a reboot performs, and judge it — over the reference archives, and over archives it builds itself for the cases no reference input produces. |
+| `tools/sio2sim.py` | Model the serial interface, a controller and a memory card, so the drivers above them can be judged without an emulator. |
+| `tools/padcheck.py` | Judge the controller driver against that model. |
+| `tools/mccheck.py` | Judge the memory-card driver and its service against that model, and against a real card image with `--card`. |
+| `tools/makefont.py` | Pack the OSD's bitmap font into the form the image carries. |
 
 ```sh
 # what the archive holds, with computed offsets
@@ -138,15 +150,20 @@ assets/                 reference ROM images (not committed)
 docs/project-state.md   start here: status, method, next steps
 docs/analysis/          observations from the reference images, with repro commands
 docs/spec/              behavioural specifications - the input to the build
+docs/implementation.md  what is built, and every deviation with its reason
 docs/clean-room-policy.md
-tools/                  host-side analysis tooling
+tools/                  host-side analysis tooling, and the offline gates
+tests/                  programs built against the image rather than into it
 ```
 
 ```
 src/boot/               the boot block and the memory-controller bring-up
 src/kernel/             the EE kernel
+src/iop/                the IOP's own modules, one file each
+src/ee/                 the boot tail and the shell that runs on it
 src/link/               one link script per component
 src/rom/                the archive manifest and its EXTINFO sources
+third_party/fonts/      the OSD's bitmap font
 cmake/                  the LLVM toolchain file
 ```
 
@@ -167,11 +184,11 @@ the archive format itself.
 
 ## Emulator notes
 
-The image is developed against two emulators, PS2e and PCSX2. PS2e is the one
-that decides whether something is finished: a behaviour that works there is
-treated as done, and a failure seen only on PCSX2 is recorded here instead of
-being worked around in the image. Both entries below are therefore
-PCSX2-specific, and neither is a defect in the ROM.
+The image is developed against two emulators, PS2e and PCSX2, and PS2e is the
+one that says whether something is finished. Two behaviours appear only on
+PCSX2. Neither is a defect in the ROM and neither is worked around in it; they
+are written down here so that anyone running the image there knows what they
+are looking at.
 
 - **No SIO2 transfer completes when its command bytes are written through the
   data register.** The controller driver pushes a record every vertical blank
