@@ -243,7 +243,9 @@ and the walk starts at **index 2**: entries 0 and 1 are `SYSMEM` and
 
 Any other odd word is skipped. A fixed address applies to the module after it
 and is forgotten once used; it names where the module's **record** goes, so
-the module itself lands 0x30 bytes higher.
+the module itself lands 0x30 bytes higher. A reboot's merge builds this same
+list, one word per name of the list it was given, per
+`docs/spec/06-iop-kernel.md` IOP-16g.
 
 **BOOT-8e — how a boot-list module is entered, and what its answer means.**
 The call is `entry(0, 0, &list[i], 0)` with the module's own `$gp`: the third
@@ -286,15 +288,19 @@ below `0x20` ends a token.
 | Leading byte | Meaning |
 | --- | --- |
 | `@` | the rest of the token is a hex base load address; the reference uses `@800` |
-| `#` | a directive; the parser matches one keyword, `"!addr "` |
+| `!` | a directive, matched as the keyword `"!addr "` — the space is inside the token, so the address travels with it |
+| `#` | skipped whole; because a space does not end a token, the skip runs to the end of the line, which makes it a comment |
 | anything else | a module name, resolved in the archive |
 
 **BOOT-9a:** A name that does not resolve aborts the boot. Names are resolved
 against the archive by `ARC-9`.
 
-**BOOT-9b:** The `#` directive is **unused** by every boot list in the reference
-image, including the nested ones. Its effect is unspecified here; a rebuild need
-not implement it, but must not treat a `#` token as a module name.
+**BOOT-9b:** Neither directive is used by any boot list in the reference image,
+including the nested ones. A rebuild need not act on `!addr` at a cold boot,
+and need not do anything with `#` beyond skipping it, but **must not resolve
+either token, or a directive's argument, as a module name**. A reboot's merge
+does act on `!addr`, and adds a second keyword: `docs/spec/06-iop-kernel.md`
+IOP-16f.
 
 **BOOT-9c:** The order of names is the **load order**, which is independent of
 the storage order the archive imposes. Both are meaningful and neither can be

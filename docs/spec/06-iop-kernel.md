@@ -931,8 +931,8 @@ produces no reply.
 The version query is absent from the `LOADFILE` in `rom0`, which is one
 revision older; on retail hardware the title has replaced that module with
 its own before it ever asks. A rebuild whose reboot does not perform the
-`UDNL` merge (`docs/analysis/45`) keeps serving its own `LOADFILE` across the
-reset, so it must carry the newer module's obligations.
+`UDNL` merge (IOP-16, `docs/analysis/45`) keeps serving its own `LOADFILE`
+across the reset, so it must carry the newer module's obligations.
 
 **IOP-5g — `fno 0`, and where `-201`/`-203` come from.** `BOOT-12e`'s
 request layout (`arg_len@+0`, `path@+8`, `args@+0x104`) is read, then
@@ -1079,7 +1079,8 @@ against the `timrman` **v1.03** its `IOPRP` image carries, which has 28
 entries. `SLPS-25918`'s `EZMIDI` imports four of them and checks every
 return, so a table that stops at 16 makes its timer set-up fail silently —
 IRX-9 binds a missing ordinal to `jr $ra` and `$v0` keeps whatever the caller
-had. A rebuild that does not perform the `UDNL` merge must serve them itself:
+had. A rebuild that does not perform the `UDNL` merge (IOP-16) must serve them
+itself:
 
 | Ord | Signature | Answers |
 | --- | --- | --- |
