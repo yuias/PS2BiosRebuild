@@ -1,11 +1,12 @@
 // MCMAN: the memory card, as far as reading it.
 //
-// docs/spec/06-iop-kernel.md IOP-15, from docs/analysis/55. Scoped to one
-// question: is a formatted card in the slot, and what is in its root
-// directory? Nothing here writes, creates, deletes or formats, and the older
-// card format is not supported at all -- where the reference falls back to
-// probing for one, this answers "nothing there" instead, which is the one
-// deviation IOP-15c's masking makes visible to a caller.
+// docs/spec/06-iop-kernel.md IOP-15, from docs/analysis/55. Scoped to three
+// questions: is a formatted card in the slot, what is in its root directory,
+// and how many clusters are free on it (IOP-15j)? Nothing here writes,
+// creates, deletes or formats, and the older card format is not supported at
+// all -- where the reference falls back to probing for one, this answers
+// "nothing there" instead, which is the one deviation IOP-15c's masking makes
+// visible to a caller.
 //
 // This is the archive's first user of the serial transfer descriptor's DMA
 // arguments: every frame below arrives at the interface by DMA, one 144-byte
@@ -53,6 +54,15 @@ constexpr uint32_t kEntryBytes = 512;
 constexpr uint32_t kSuperblockCopy = 0x150;
 constexpr uint32_t kIdentifierBytes = 0x1c;
 
+// IOP-15j: R+0x158, always 0x100 -- a cluster's worth of allocation-table
+// entries, or of indirect-list entries at the level above it.
+constexpr uint32_t kEntriesPerCluster = kClusterBytes / 4;
+
+// IOP-15j: the walk's bound is the card's advertised capacity, which the
+// reference (and the number printed on the card) rounds down to a whole
+// thousand clusters before adding one.
+constexpr uint32_t kAdvertisedKiB = 1000;
+
 // IOP-15c's codes, as the ladder produces them before the masking.
 constexpr int kOk = 0;
 constexpr int kCardChanged = -1;
@@ -68,6 +78,9 @@ constexpr int kNoRootSecond = -45;
 constexpr int kNoRootFirst = -46;
 constexpr int kReadFailed = -1;
 constexpr int kUncorrectable = -2;
+
+// IOP-15j: the answer when the walk reached the bound and found nothing free.
+constexpr int kNoneFree = -3;
 
 // docs/analysis/40 §4.
 struct DmaArgument {
@@ -221,6 +234,7 @@ struct Port {
     uint32_t root_cluster;              // superblock +0x3c, read but not used
     uint32_t spare_block;               // superblock +0x44
     uint32_t indirect[8];               // superblock +0x50, as far as we walk
+    uint32_t cluster_bound;             // R+0x170, the free-cluster walk's bound
 };
 
 Port ports[kPorts];
@@ -379,6 +393,10 @@ namespace {
 
 uint8_t cluster_buffer[kClusterBytes];
 
+// IOP-15j's walk keeps an indirect-level cluster loaded across many table
+// reads, so it needs its own buffer -- cluster_buffer holds the table level.
+uint8_t indirect_buffer[kClusterBytes];
+
 [[nodiscard]] bool readCluster(uint32_t port, uint32_t absolute, uint8_t *into) {
     Port &state = ports[port & 1];
     for (uint32_t k = 0; k < state.pages_per_cluster; k++) {
@@ -394,7 +412,7 @@ uint8_t cluster_buffer[kClusterBytes];
 // cluster numbers, and those name the table proper.
 [[nodiscard]] bool nextCluster(uint32_t port, uint32_t cluster, uint32_t &next) {
     Port &state = ports[port & 1];
-    const uint32_t per = kClusterBytes / 4;
+    const uint32_t per = kEntriesPerCluster;
     const uint32_t which = cluster / (per * per);
     if (which >= 8 || state.indirect[which] == 0) {
         return false;
@@ -412,6 +430,51 @@ uint8_t cluster_buffer[kClusterBytes];
     }
     next = entry & 0x7fffffff;
     return next != 0x7fffffff;
+}
+
+// IOP-15j: counts allocation-table entries with bit 31 clear over
+// [0, state.cluster_bound). The reference starts the walk at the allocate
+// path's hint (R+0x16c); with no write path in this rebuild that hint never
+// leaves the zero the mount gives it, so counting from 0 counts the whole
+// table.
+//
+// The two indirections are the same ones nextCluster uses, but a level is
+// reloaded only when the walk crosses its boundary: the indirect cluster
+// survives many table reads in indirect_buffer, and the table cluster in
+// cluster_buffer. Neither buffer is touched by anything else while this
+// runs.
+[[nodiscard]] int countFreeClusters(uint32_t port) {
+    Port &state = ports[port & 1];
+    const uint32_t per = kEntriesPerCluster;
+    int count = 0;
+    uint32_t indirect_index = per;      // out of range: forces the first load
+    uint32_t table_index = per;         // ditto
+    for (uint32_t n = 0; n < state.cluster_bound; n++) {
+        const uint32_t which = n / (per * per);
+        if (which != indirect_index) {
+            if (which >= 8 || state.indirect[which] == 0) {
+                return kReadFailed;
+            }
+            if (!readCluster(port, state.indirect[which], indirect_buffer)) {
+                return kReadFailed;
+            }
+            indirect_index = which;
+            table_index = per;          // a fresh indirect load invalidates the table
+        }
+        const uint32_t table_slot = (n / per) % per;
+        if (table_slot != table_index) {
+            const uint32_t table = leWord(indirect_buffer + table_slot * 4);
+            if (!readCluster(port, table, cluster_buffer)) {
+                return kReadFailed;
+            }
+            table_index = table_slot;
+        }
+        const uint32_t entry = leWord(cluster_buffer + (n % per) * 4);
+        if ((entry & 0x80000000) == 0) {
+            count++;
+        }
+    }
+    return count > 0 ? count : kNoneFree;
 }
 
 // Entry `index` of the directory whose chain starts at relative `cluster`.
@@ -487,6 +550,17 @@ uint8_t entry_buffer[kEntryBytes];
     for (uint32_t i = 0; i < 8; i++) {
         state.indirect[i] = leWord(page + 0x50 + i * 4);
     }
+    // IOP-15j: the mount's own scan collapsed to arithmetic -- the card's
+    // advertised capacity (+0x30) rounded down to a whole thousand clusters
+    // plus one, clamped so a smaller card cannot run the walk past its own
+    // table. Not +0x38: the entries between the two bounds carry the free
+    // marker the real formatter writes, so a driver on +0x38 overcounts by
+    // exactly that gap.
+    const uint32_t cluster_count = leWord(page + 0x30);
+    const uint32_t target =
+        cluster_count / kAdvertisedKiB * kAdvertisedKiB + 1;
+    const uint32_t allocatable = cluster_count - state.first_cluster;
+    state.cluster_bound = target < allocatable ? target : allocatable;
 
     // IOP-15e: the two pages of the second spare erase block. Read for the
     // same reason the reference reads them -- a card whose last write did not
@@ -583,6 +657,21 @@ int detect(int port, int slot) {
     ports[index & 1].type = 0;
     ports[index & 1].mounted = false;
     return kNothingThere;
+}
+
+// Export 38. IOP-15j: a negative walk answer is clamped to 0 here, so a
+// caller cannot tell "no free clusters" from "no card" -- the reference's own
+// behaviour, kept rather than fixed.
+int freeClusters(int port) {
+    if (port < 0 || static_cast<uint32_t>(port) >= kPorts) {
+        return 0;
+    }
+    Port &state = ports[port & 1];
+    if (!state.mounted || state.type != 2) {
+        return 0;
+    }
+    const int count = countFreeClusters(static_cast<uint32_t>(port));
+    return count < 0 ? 0 : count;
 }
 
 // Export 39.
@@ -732,7 +821,7 @@ PS2_EXPORT_TABLE ExportTable<43> mcman_exports = {
         slot(reservedHook),             // 35
         slot(reservedHook),             // 36 unmount
         slot(reservedHook),             // 37
-        slot(reservedHook),             // 38 free clusters
+        slot(freeClusters),             // 38
         slot(cardType),                 // 39
         slot(reservedHook),             // 40
         slot(reservedHook),             // 41
