@@ -65,12 +65,15 @@ def expectedLibraries(image: pathlib.Path, modules: list[str]) -> list[str]:
 CROSS_CALL_RESULT = 0x1F8020
 HEAP_START = 0x00020000
 
-# spec/03 BOOT-8: LOADCORE's entry publishes its boot-record table at both
-# 0x3F0 and 0x3F4, and key 4 carries the mode it was entered with -- 0 on a
-# cold boot. Reading it back is what proves the entry took BOOT-8c's block
-# rather than the ordinary IRX arguments.
+# spec/03 BOOT-8: LOADCORE's entry publishes its boot-record table at 0x3F0
+# and the append cursor at 0x3F4, and key 4 carries the mode it was entered
+# with -- 0 on a cold boot. Reading it back is what proves the entry took
+# BOOT-8c's block rather than the ordinary IRX arguments. The two addresses
+# start equal and part company as the entry's own records go in through
+# BOOT-8g, so the cursor is checked against where the table ends, not against
+# the table.
 BOOT_RECORDS = 0x3F0
-BOOT_RECORDS_ALSO = 0x3F4
+BOOT_RECORDS_CURSOR = 0x3F4
 KEY_BOOT_MODE = 4
 COLD_BOOT = 0
 
@@ -254,26 +257,33 @@ def checkIop(image: pathlib.Path) -> list[str]:
                         f"at or past SYSMEM's heap start {HEAP_START:#x} -- "
                         f"the heap has to clear the image")
 
-    # BOOT-8: the record table is published at both addresses, and key 4 is
-    # the mode. A record's header is a 16-bit value, then the key, then the
-    # count of extra words (BOOT-8a).
+    # BOOT-8: the record table is published, key 4 is the mode, and the cursor
+    # is where the next record would land. A record's header is a 16-bit
+    # value, then the key, then the count of extra words (BOOT-8a).
     table = bus.read(BOOT_RECORDS, 4)
-    if table == 0 or table != bus.read(BOOT_RECORDS_ALSO, 4):
-        problems.append(f"BOOT-8: the boot records are at {table:#x} and "
-                        f"{bus.read(BOOT_RECORDS_ALSO, 4):#x} -- LOADCORE's "
-                        f"entry did not publish them at both addresses")
+    if table == 0:
+        problems.append("BOOT-8: 0x3F0 is zero -- LOADCORE's entry published "
+                        "no boot-record table")
     else:
         mode = None
         record = table
         while (header := bus.read(record, 4)) != 0:
             if (header >> 16) & 0xFF == KEY_BOOT_MODE:
                 mode = header & 0xFFFF
-                break
             record += ((header >> 24) & 0xFF) * 4 + 4
         if mode != COLD_BOOT:
             problems.append(f"BOOT-8b: boot record key 4 reads {mode}, want "
                             f"{COLD_BOOT} -- LOADCORE was not entered with "
                             f"BOOT-8c's block, or built the record wrongly")
+        # BOOT-8g: the cursor sits on the terminator, so the next append
+        # overwrites it. A cursor still at the table would mean the entry
+        # wrote its records past the cursor instead of through it, and the
+        # first module to publish one would erase them.
+        cursor = bus.read(BOOT_RECORDS_CURSOR, 4)
+        if cursor != record:
+            problems.append(f"BOOT-8g: the append cursor at 0x3F4 reads "
+                            f"{cursor:#x}, want {record:#x} -- the table's "
+                            f"terminator, where the next record goes")
 
     # IRX-12 and IRX-9 together: LOADCORE's entry ran, called across the
     # binding into SYSMEM, and got the heap back.

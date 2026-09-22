@@ -247,7 +247,6 @@ constexpr uint32_t kKeyBootMode = 4;           // BOOT-8b
 constexpr uint32_t kKeyCommandLine = 5;
 
 uint32_t boot_records[kBootRecordWords];
-uint32_t boot_records_used;
 
 // BOOT-8b: the command line travels as a boot record holding a **pointer to
 // a copy of the string** -- it is not tokenised here. The reference copies it
@@ -272,22 +271,46 @@ void copyCommandLine(const char *from) {
     command_line[n] = '\0';
 }
 
+// Ordinal 13, `SetBootMode(record)`: append one record (BOOT-8g). The cursor
+// is `0x3F4`, which is why that address is not a second copy of `0x3F0`: it
+// starts at the table and walks forward, one append at a time. A record that
+// would not fit is dropped without a word, as in the reference -- and the two
+// records a boot has of its own go in through here too, as there.
+void appendBootRecord(const uint32_t *record) {
+    auto *cursor = *reinterpret_cast<uint32_t *volatile *>(kBootRecordPointerAlso);
+    if (cursor == nullptr) {
+        return;
+    }
+    const uint32_t words = ((record[0] >> 24) & 0xFF) + 1;
+    if (cursor + words + 1 > boot_records + kBootRecordWords) {
+        return;
+    }
+    for (uint32_t k = 0; k < words; k++) {
+        cursor[k] = record[k];
+    }
+    cursor += words;
+    *cursor = 0;                               // BOOT-8a: a zero header ends it
+    *reinterpret_cast<uint32_t *volatile *>(kBootRecordPointerAlso) = cursor;
+}
+
 // BOOT-8b: the mode `IOPBOOT` was entered with becomes key 4, which is what
 // a banner module reads to tell a cold boot from the stages of a reboot, and
 // the command line becomes key 5 -- one extra word, a pointer to the copy.
 void buildBootRecords() {
-    boot_records_used = 0;
-    boot_records[boot_records_used++] =
-        recordHeader(boot_info[kBiMode], kKeyBootMode, 0);
-    if (boot_info[kBiCommandLine] != 0) {
-        copyCommandLine(reinterpret_cast<const char *>(boot_info[kBiCommandLine]));
-        boot_records[boot_records_used++] = recordHeader(0, kKeyCommandLine, 1);
-        boot_records[boot_records_used++] = reinterpret_cast<uint32_t>(command_line);
-    }
-    boot_records[boot_records_used] = 0;       // BOOT-8a: a zero header ends it
+    boot_records[0] = 0;                       // BOOT-8a: a zero header ends it
     const auto table = reinterpret_cast<uint32_t>(boot_records);
     *reinterpret_cast<volatile uint32_t *>(kBootRecordPointer) = table;
     *reinterpret_cast<volatile uint32_t *>(kBootRecordPointerAlso) = table;
+
+    uint32_t record[2];
+    record[0] = recordHeader(boot_info[kBiMode], kKeyBootMode, 0);
+    appendBootRecord(record);
+    if (boot_info[kBiCommandLine] != 0) {
+        copyCommandLine(reinterpret_cast<const char *>(boot_info[kBiCommandLine]));
+        record[0] = recordHeader(0, kKeyCommandLine, 1);
+        record[1] = reinterpret_cast<uint32_t>(command_line);
+        appendBootRecord(record);
+    }
 }
 
 // Ordinal 12, `QueryBootMode(key)`: the *address* of the record with that
@@ -487,7 +510,7 @@ template <typename F>
         registerPinned,                 // 10 register, pinned
         unimplemented,                  // 11
         asSlot(queryBootMode),          // 12 QueryBootMode
-        unimplemented,                  // 13
+        asSlot(appendBootRecord),       // 13 append a boot record (BOOT-8g)
         unimplemented,                  // 14
         unimplemented,                  // 15
         asSlot(registerModule),         // 16 RegisterModule

@@ -176,9 +176,14 @@ The absolute address `0x3F0` holds a pointer to a table of boot records, each
 keyed by a small integer. `loadcore` ordinal 12 looks up a key and returns the
 record, whose flag word gates behaviour in the caller.
 
-Keys 1, 3 and 4 are used by `EECONF`, `SIFINIT`, `SIFCMD` and `IGREETING`. The
-address is ABI: a rebuild cannot relocate it. `0x3F4` is written the same
-pointer.
+Keys 1, 3 and 4 are read by `EECONF`, `SIFINIT`, `SIFCMD` and `IGREETING`. The
+address is ABI: a rebuild cannot relocate it. `0x3F4` is **not** a second copy
+of the pointer, though it starts as one: it is the append cursor, and BOOT-8g
+moves it.
+
+Only keys 4 and 5 are ever published in a reference image, so a caller asking
+for key 1 or key 3 is answered `0` and takes its default path
+(`docs/analysis/39` §1).
 
 **BOOT-8a — a record's shape.** A record is a header word followed by however
 many extra words it declares, and the list ends at a zero header word. In the
@@ -259,6 +264,19 @@ registration order and calls the ones whose function pointer's low two bits
 equal the pass number, with the registrant's `$gp`. Pass 3 is where the thread
 manager starts scheduling, and it does not return; the loader's entry spins if
 it ever does.
+
+**BOOT-8g — publishing a record.** `loadcore` ordinal 13 appends one. Its
+argument is a record laid out as BOOT-8a describes: the call reads the extra
+count from the header's byte 3, copies that many words plus the header to the
+address in `0x3F4`, writes a zero header after them and stores the new cursor
+back to `0x3F4`. It refuses silently when the copy would run past the end of
+the table's storage, and answers nothing either way. The table is therefore
+append-only and has no way to remove or rewrite a record.
+
+No module in a reference image calls it: every record a retail boot has comes
+from `loadcore`'s own entry. It is in the ABI for a boot that supplies its own
+configuration, and a rebuild owes it the behaviour whether or not anything
+present uses it.
 
 ## BOOT-9: IOPBTCONF grammar
 
