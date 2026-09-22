@@ -9,8 +9,9 @@ and so is the fallback, which is what the retail case actually exercises,
 since the disc's `IOPRP310.IMG` carries none), and then, name by name, walks
 the same newest-to-oldest order keeping whichever candidate's version is
 **strictly greater** -- so the newest candidate wins ties. This module gets
-that arithmetic right in Python, over `tools/romdir.py`, before it is written
-in C++ for the IOP (`src/iop/udnl.cpp`, not yet built).
+that arithmetic right in Python, over `tools/romdir.py`; `src/iop/udnl.cpp`
+implements the same rule for the IOP, cited as
+`docs/spec/06-iop-kernel.md` IOP-16.
 
 **Which version field.** `docs/spec/01-rom-archive.md` ARC-6c ties an entry's
 `EXTINFO` `0x02` version record to its `.iopmod` version, and
@@ -41,6 +42,7 @@ nothing else needed outside the repository's own tools).
         --iso assets/SLPS-25918.iso
     tools/iopmerge.py --rom0 assets/SCPH-50000.bin rom0:EELOADCNF
     tools/iopmerge.py --check
+    tools/iopmerge.py --self-check
 
 `--check` asserts the one answer already known (`IOPRP310.IMG` merged over
 rom0: 16 names from the disc, 13 from rom0) and separately *reports*, without
@@ -49,6 +51,13 @@ answer yet. It defaults `--rom0`/`--iso` to `assets/SCPH-50000.bin` and
 `assets/SLPS-25918.iso` (overridable), neither committed
 (`docs/clean-room-policy.md`), so the build only wires it into `ninja check`
 when a checkout has both.
+
+`--self-check` asserts IOP-16c's and IOP-16d's edge cases -- a version tie, a
+versioned candidate against an unversioned one in either registration order,
+and two unversioned candidates -- against `ROMDIR` archives this tool builds
+itself in memory (`synthArchive`, over `tools/mkromdir.py`). It reads nothing
+under `assets/` and needs no real IRX, so it runs on every checkout; `--check`
+calls it first, so the retail gate stays a superset of the synthetic one.
 """
 
 from __future__ import annotations
@@ -60,6 +69,7 @@ import struct
 import sys
 
 import irxinfo  # and IRX-4/IRX-8 table parsing, for the load-order check
+import mkromdir  # reuse its entry/layout code to build --self-check's archives
 import romdir  # reuse ARC-1..9 parsing rather than re-deriving it
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -164,10 +174,11 @@ def entryVersion(source: Source, name: str) -> int | None:
 
     A few `IOPBTCONF` names are resources rather than modules (`IGREETING` and
     `SIFINIT` carry only a date record, ARC-6b) and so have no version record;
-    those still resolve as version 0 rather than dropping out, which only
-    matters when they are the sole candidate, as in the retail case -- the
-    rule as read from the bytes says nothing about this, since every real
-    module satisfies ARC-6c and always has one.
+    those still resolve as version 0 rather than dropping out, which
+    `docs/spec/06-iop-kernel.md` IOP-16c now requires: an entry with no
+    type-0x02 record compares as 0 and stays a candidate. Both shapes count --
+    an entry with no EXTINFO slice at all, and one whose slice holds other
+    records but no version.
     """
     by_name = romdir.entryMap(source.entries)
     entry = by_name.get(name)
@@ -236,6 +247,132 @@ def merge(sources: list[Source], rom0: Source) -> tuple[Source, list[Resolution]
     return order_source, resolutions
 
 
+def versionRecord(value: int) -> bytes:
+    """ARC-6b's type-0x02 EXTINFO version record; an absent one is `b""`."""
+    return struct.pack("<HBB", value, 0, 0x02)
+
+
+def dateRecord() -> bytes:
+    """ARC-6b's type-0x01 date record, four payload bytes.
+
+    The second shape of "no version": a slice that holds records but none of
+    type 0x02, which is `IGREETING`'s and `SIFINIT`'s shape in the reference.
+    An empty slice alone would let a reader that drops such an entry pass.
+    """
+    return struct.pack("<HBB", 0, 4, 0x01) + b"\x06\x02\x03\x20"
+
+
+def synthArchive(label: str, files: list[tuple[str, bytes, bytes]]) -> Source:
+    """A ROMDIR archive built in memory for --self-check.
+
+    `files` is (name, data, extinfo) in storage order; an empty extinfo is
+    mkromdir's '-' column, i.e. extinfo_size 0 -- the "no version record"
+    case the retail inputs cannot produce.
+    """
+    entries = [
+        mkromdir.Entry("RESET", "-", "-"),
+        mkromdir.Entry("ROMDIR", "=table", "-"),
+        mkromdir.Entry("EXTINFO", "=extinfo", "-"),
+    ]
+    # A placeholder boot block: must not spell "RESET\0", or findTable's scan
+    # for the real table (inside the ROMDIR entry's own data) matches here.
+    entries[0].data = b"\0" * 16
+    for name, data, extinfo in files:
+        entry = mkromdir.Entry(name, "-", "-")
+        entry.data = data
+        entry.extinfo = extinfo
+        entries.append(entry)
+    mkromdir.solveLayout(entries)
+    return loadArchive(label, mkromdir.assemble(entries, None))
+
+
+def runSelfCheck(quiet: bool = False) -> int:
+    """Assert IOP-16c's and IOP-16d's edge cases -- a version tie, a
+    versioned candidate against an unversioned one in either registration
+    order, and two unversioned candidates -- against archives this tool
+    builds itself, so they run on a checkout with no reference image or disc.
+    """
+    problems: list[str] = []
+
+    def bootConfig(name: str) -> bytes:
+        return f"{name}\n".encode("ascii")
+
+    def check(case: str, requirement: str, sources: list[Source], rom0: Source,
+               name: str, want_label: str) -> None:
+        _, resolutions = merge(sources, rom0)
+        got = next((r for r in resolutions if r.name == name), None)
+        if got is None or got.source != want_label:
+            got_label = got.source if got is not None else "no resolution"
+            problems.append(
+                f"{requirement}: {case}: {name} resolved to {got_label}, "
+                f"want {want_label}")
+        else:
+            if not quiet:
+                print(f"self-check: {case}: {name} -> {want_label} "
+                      f"({requirement})")
+
+    # IOP-16e: rom0 supplies the order, as it does on a retail reboot. Keeping
+    # it out of the candidate archives stops a case from passing because its
+    # winner happened to be the source the name list came from.
+    order_rom0 = synthArchive("rom0", [("IOPBTCONF", bootConfig("XNAME"), b"")])
+
+    # IOP-16d: an equal-version tie resolves to the later-registered source.
+    tie_old = synthArchive(
+        "tie-old", [("XNAME", b"\0" * 16, versionRecord(0x0100))])
+    tie_new = synthArchive(
+        "tie-new", [("XNAME", b"\0" * 16, versionRecord(0x0100))])
+    check("tie", "IOP-16d", [tie_old, tie_new], order_rom0, "XNAME", "tie-new")
+
+    # IOP-16c/IOP-16d: a versioned candidate beats an unversioned one, the
+    # unversioned copy registered later (0 is not greater than anything).
+    # Its slice holds a date record before the version, so finding the version
+    # needs ARC-6b's stride; and it wins only by being greater, so a reader
+    # that stops at the first record loses the case rather than passing it.
+    vu_versioned = synthArchive("vu-versioned", [
+        ("XNAME", b"\0" * 16, dateRecord() + versionRecord(0x0100))])
+    vu_unversioned = synthArchive(
+        "vu-unversioned", [("XNAME", b"\0" * 16, dateRecord())])
+    check("versioned-then-unversioned", "IOP-16c, IOP-16d",
+          [vu_versioned, vu_unversioned], order_rom0, "XNAME", "vu-versioned")
+
+    # IOP-16c/IOP-16d: same, unversioned copy registered earlier instead.
+    uv_unversioned = synthArchive(
+        "uv-unversioned", [("XNAME", b"\0" * 16, dateRecord())])
+    uv_versioned = synthArchive(
+        "uv-versioned", [("XNAME", b"\0" * 16, versionRecord(0x0100))])
+    check("unversioned-then-versioned", "IOP-16c, IOP-16d",
+          [uv_unversioned, uv_versioned], order_rom0, "XNAME", "uv-versioned")
+
+    # IOP-16c/IOP-16d: two unversioned copies resolve to the later-registered
+    # one, same as a tie once both compare as version 0.
+    # The later copy is the one with a slice but no version record, so a
+    # reader that drops that shape resolves to the earlier one and fails here.
+    unver_old = synthArchive("unver-old", [("XNAME", b"\0" * 16, b"")])
+    unver_new = synthArchive(
+        "unver-new", [("XNAME", b"\0" * 16, dateRecord())])
+    check("two-unversioned", "IOP-16c, IOP-16d",
+          [unver_old, unver_new], order_rom0, "XNAME", "unver-new")
+
+    # IOP-16c's other shape as the winner: no EXTINFO slice at all, rather
+    # than a slice without a version record. A reader that drops this one
+    # resolves to the earlier copy instead.
+    noslice_old = synthArchive(
+        "noslice-old", [("XNAME", b"\0" * 16, dateRecord())])
+    noslice_new = synthArchive("noslice-new", [("XNAME", b"\0" * 16, b"")])
+    check("no-extinfo-slice", "IOP-16c, IOP-16d",
+          [noslice_old, noslice_new], order_rom0, "XNAME", "noslice-new")
+
+    if problems:
+        for p in problems:
+            print(f"iopmerge: FAIL {p}", file=sys.stderr)
+        print(f"iopmerge: self-check {len(problems)} case(s) failed",
+              file=sys.stderr)
+        return 1
+    if not quiet:
+        print("iopmerge: self-check ok")
+    return 0
+
+
 def formatVersion(version: int) -> str:
     return f"{version >> 8:x}.{version & 0xFF:02x}"
 
@@ -283,6 +420,10 @@ def checkLoadOrder(resolutions: list[Resolution],
 
 
 def runCheck(rom0_path: pathlib.Path, iso_path: pathlib.Path) -> int:
+    # Quietly, so that `--check` stays a superset without printing the same
+    # five lines twice when the build runs both.
+    self_check_status = runSelfCheck(quiet=True)
+
     rom0 = loadArchive("rom0", rom0_path.read_bytes())
 
     ioprp = loadArchive("IOPRP310.IMG", isoReadFile(iso_path, "IOPRP310.IMG"))
@@ -322,7 +463,9 @@ def runCheck(rom0_path: pathlib.Path, iso_path: pathlib.Path) -> int:
         print(f"iopmerge: FAIL {p}", file=sys.stderr)
 
     # EELOADCNF's answer is not known yet (see the module docstring): report
-    # it, do not assert it.
+    # it, do not assert it. It cannot exercise IOP-16d's tie case either --
+    # the nested archive carries only its own IOPBTCONF, no module entries,
+    # so no name it lists is ever a candidate from EELOADCNF itself.
     eeloadcnf = loadArchive("rom0:EELOADCNF", sliceNested(rom0, "EELOADCNF"))
     ee_order_source, ee_resolutions = merge([eeloadcnf], rom0)
     by_source: dict[str, int] = {}
@@ -335,6 +478,8 @@ def runCheck(rom0_path: pathlib.Path, iso_path: pathlib.Path) -> int:
     if problems:
         print(f"iopmerge: {len(problems)} check(s) failed", file=sys.stderr)
         return 1
+    if self_check_status:
+        return self_check_status
     print("iopmerge: ok")
     return 0
 
@@ -361,7 +506,15 @@ def main() -> int:
                               "answer, report EELOADCNF unasserted; defaults "
                               f"--rom0/--iso to {DEFAULT_ROM0.relative_to(REPO_ROOT)} "
                               f"and {DEFAULT_ISO.relative_to(REPO_ROOT)}")
+    parser.add_argument("--self-check", action="store_true",
+                         help="assert IOP-16c's and IOP-16d's tie and "
+                              "no-EXTINFO-record cases against archives this "
+                              "tool builds itself; reads nothing under "
+                              "assets/, needs neither --rom0 nor --iso")
     args = parser.parse_args()
+
+    if args.self_check:
+        return runSelfCheck()
 
     if args.check:
         rom0_path = args.rom0 or DEFAULT_ROM0

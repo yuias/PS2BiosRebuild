@@ -364,6 +364,11 @@ add_custom_target(check
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/padcheck.py" "${PS2_IMAGE}"
     COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/mccheck.py" "${PS2_IMAGE}"
+    # IOP-16c/IOP-16d: the reboot merge's tie and missing-version cases, judged
+    # on ROMDIR archives tools/iopmerge.py builds itself, so they need neither
+    # the reference image nor a disc.
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/iopmerge.py" --self-check
     DEPENDS "${PS2_IMAGE}" reset.elf excepman.elf intrman.elf
     USES_TERMINAL
     COMMENT "Judging the image against docs/spec/")
