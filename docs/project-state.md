@@ -934,6 +934,7 @@ ordering. New analysis documents are written only for what M1 or M2 faults on
 | Problem | Where it is written up | State |
 | --- | --- | --- |
 | The IOP's DMA busy bit never clears on PCSX2 | `spec/03` BOOT-11h, `docs/analysis/25` | no longer waited on anywhere: the IOP takes the channel's interrupt instead; cause still unknown |
+| PCSX2 completes no SIO2 transfer whose command bytes were written through the data register | this table; the driver it is measured through is `docs/analysis/40-sio2man.md`, `docs/analysis/54-padman.md` | recorded, not chased: PS2e runs both paths, so the gate is met. The driver pushes a record every blank and the frame counter advances, but `stat6c` reads 0, the reply is all zeros, and `CTRL` bit 0 reads back set after the start write -- the transfer never ran. PS2e answers `stat6c = 0x1100` and `ff 41 5a ...` from the same image. Masking the FIFO-reset bits off the start write, and clearing them beforehand, both changed nothing. The card's DMA path works on PCSX2 with the same `SIO2MAN`, which puts the gap on the data-register path rather than the serial interface. Two ways to close it if it ever matters: file it against PCSX2, or have the pad driver fill the descriptor's DMA arguments instead of `in`/`out` -- our `SIO2MAN` supports both and the choice is below the specification, though it would deviate from the reference driver, which uses the register path |
 | Some syscall slots report themselves rather than working | the gate's "not required of the image yet" list, `docs/implementation.md` | deliberate — the count is the gate's, not this table's |
 | Not every boot-list module exists, and only `SIO2MAN` is loadable on request | the gate's list, `docs/implementation.md` | deliberate — `SSBUSC`, `EECONF` and `SIFINIT` are the three the list still lacks, and two more of the reference's twenty-nine names are the rejected halves of its `INTRMANP`/`INTRMANI` and `TIMEMANP`/`TIMEMANI` pairs, which are one module each here; the title brings its own drivers |
 | Slot `0x60` zeroes `Config` | `spec/05` SYS-4a | **not a problem** — the reference's own defect, reproduced on purpose |
@@ -941,6 +942,9 @@ ordering. New analysis documents are written only for what M1 or M2 faults on
 
 The distinction that matters when picking this up: everything marked
 *deliberate* is depth the build has not reached yet and is listed by the gate
-on every successful run. The first row is the one that is not understood,
-and it has stopped mattering: nothing waits on that bit since the IOP's
-drivers became interrupt-driven, so it is recorded rather than worked around.
+on every successful run. The two PCSX2 rows are the ones that are not
+understood, and neither blocks anything: nothing waits on the busy bit since
+the IOP's drivers became interrupt-driven, and the register path has a working
+alternative on the one emulator that refuses it. PS2e decides whether a
+behaviour is finished, so both are recorded rather than worked around; the
+README's emulator notes carry the short form.

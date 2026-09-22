@@ -165,6 +165,29 @@ and the reimplementation is correspondingly per-file:
 [`docs/analysis/01-rom-layout.md`](docs/analysis/01-rom-layout.md) documents
 the archive format itself.
 
+## Emulator notes
+
+The image is developed against two emulators, PS2e and PCSX2. PS2e is the one
+that decides whether something is finished: a behaviour that works there is
+treated as done, and a failure seen only on PCSX2 is recorded here instead of
+being worked around in the image. Both entries below are therefore
+PCSX2-specific, and neither is a defect in the ROM.
+
+- **No SIO2 transfer completes when its command bytes are written through the
+  data register.** The controller driver pushes a record every vertical blank
+  and the frame counter advances, but the status register reads zero, the
+  reply is all zeros, and the control register's start bit reads back still
+  set — the transfer never ran. The same image and the same serial module
+  drive the memory card over the DMA path on that emulator without trouble, and
+  PS2e completes both paths. The reference shell reaches SIO2 by DMA, so retail
+  software never asked this path of an emulator.
+- **The IOP's DMA busy bit never clears.** No longer waited on anywhere, since
+  the IOP's drivers take the channel's interrupt instead; the cause is still
+  unknown.
+
+Both are written up with their measurements in
+[`docs/project-state.md`](docs/project-state.md) §7.
+
 ## Documentation index
 
 - [`docs/project-state.md`](docs/project-state.md) — where the work stands,
