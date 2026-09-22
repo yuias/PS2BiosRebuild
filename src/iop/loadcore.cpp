@@ -241,7 +241,7 @@ uint32_t boot_info[kBootInfoWords];
 // record is a header word -- a 16-bit value, the key, the count of extra
 // words -- and the list ends at a zero header.
 constexpr uintptr_t kBootRecordPointer = 0x3F0;
-constexpr uintptr_t kBootRecordPointerAlso = 0x3F4;
+constexpr uintptr_t kBootRecordCursor = 0x3F4;
 constexpr uint32_t kBootRecordWords = 16;
 constexpr uint32_t kKeyBootMode = 4;           // BOOT-8b
 constexpr uint32_t kKeyCommandLine = 5;
@@ -277,7 +277,7 @@ void copyCommandLine(const char *from) {
 // would not fit is dropped without a word, as in the reference -- and the two
 // records a boot has of its own go in through here too, as there.
 void appendBootRecord(const uint32_t *record) {
-    auto *cursor = *reinterpret_cast<uint32_t *volatile *>(kBootRecordPointerAlso);
+    auto *cursor = *reinterpret_cast<uint32_t *volatile *>(kBootRecordCursor);
     if (cursor == nullptr) {
         return;
     }
@@ -290,7 +290,7 @@ void appendBootRecord(const uint32_t *record) {
     }
     cursor += words;
     *cursor = 0;                               // BOOT-8a: a zero header ends it
-    *reinterpret_cast<uint32_t *volatile *>(kBootRecordPointerAlso) = cursor;
+    *reinterpret_cast<uint32_t *volatile *>(kBootRecordCursor) = cursor;
 }
 
 // BOOT-8b: the mode `IOPBOOT` was entered with becomes key 4, which is what
@@ -300,7 +300,7 @@ void buildBootRecords() {
     boot_records[0] = 0;                       // BOOT-8a: a zero header ends it
     const auto table = reinterpret_cast<uint32_t>(boot_records);
     *reinterpret_cast<volatile uint32_t *>(kBootRecordPointer) = table;
-    *reinterpret_cast<volatile uint32_t *>(kBootRecordPointerAlso) = table;
+    *reinterpret_cast<volatile uint32_t *>(kBootRecordCursor) = table;
 
     uint32_t record[2];
     record[0] = recordHeader(boot_info[kBiMode], kKeyBootMode, 0);
