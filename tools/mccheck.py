@@ -25,8 +25,10 @@ What the driver lists is compared with what this file's own reader finds on
 the same image, field by field, and the reader is the part that can be
 pointed at a real card with `--card`. Also checked: the batch shape IOP-15d
 fixes, the ladder's codes for a formatted card, an unformatted one and an
-empty slot (IOP-15c), and that a second question about the same card costs
-the two batches the ladder's short-circuit promises.
+empty slot (IOP-15c), that a second question about the same card costs the
+two batches the ladder's short-circuit promises, and IOP-15j's free-cluster
+count against the builder's own tally, this file's reader, and (on a real
+image with `--card`) the two agreeing with each other only.
 """
 
 from __future__ import annotations
@@ -253,8 +255,9 @@ class Service:
         value = le32(self.bus.ram, reply)
         return value - (1 << 32) if value & 0x80000000 else value
 
-    def slotInfo(self) -> int:
-        return self.call(FNO_SLOT_INFO, [0, 0, 0, 1, 0, 0, 0, EE_SLOT_RECORD])
+    def slotInfo(self, want_free: bool = False) -> int:
+        return self.call(FNO_SLOT_INFO,
+                         [0, 0, 0, 1, int(want_free), 0, 0, EE_SLOT_RECORD])
 
     def listRoot(self, count: int = 8) -> list[bytes]:
         got = self.call(FNO_GET_DIR, [0, 0, 0, count, EE_LISTING], b"/*")
@@ -330,6 +333,18 @@ def main() -> int:
     expect("the same card", service.slotInfo(), SAME_CARD)
     expect("frames", [f.command[1] for f in bus.transfers[before:]], [0x11, 0x28])
 
+    print("\nthe driver's free count, on the card with saves (IOP-15j):")
+    # A third call on the same card, so detect still answers SAME_CARD; the
+    # count rides in the record regardless.
+    expect("the same card, asked for the count",
+           service.slotInfo(want_free=True), SAME_CARD)
+    record = bytes(bus.ee[EE_SLOT_RECORD:EE_SLOT_RECORD + RECORD])
+    want_free = BOUND - allocatedOn(saves, root_chain)
+    expect("free clusters, against the builder's own tally",
+           le32(record, 4), want_free)
+    expect("free clusters, against this file's reader",
+           le32(record, 4), freeClusters(bytes(image)))
+
     print("\nthe root, against this file's reader (IOP-15f, IOP-15g):")
     want = [listingOf(e) for e in walkRoot(bytes(image))]
     expect("the reader itself finds the two saves in use",
@@ -349,17 +364,37 @@ def main() -> int:
     empty = Service(args.image, sio2sim.Card(empty_image))
     expect("a card, newly mounted", empty.slotInfo(), CARD_CHANGED)
     expect("no entries", empty.listRoot(), [])
+    expect("the same card, asked for the count",
+           empty.slotInfo(want_free=True), SAME_CARD)
+    empty_record = bytes(empty.bus.ee[EE_SLOT_RECORD:EE_SLOT_RECORD + RECORD])
+    empty_want_free = BOUND - allocatedOn([], root_chain=[0])
+    expect("free clusters, against the builder's own tally",
+           le32(empty_record, 4), empty_want_free)
+    expect("free clusters, against this file's reader",
+           le32(empty_record, 4), freeClusters(bytes(empty_image)))
 
     print("\nan erased card, and an empty slot:")
     erased = Service(args.image, sio2sim.Card())
     expect("not formatted", erased.slotInfo(), NOT_FORMATTED)
     expect("nothing listed", erased.listRoot(), [])
+    # NOT_FORMATTED is below kCardChanged, so serveSlotInfo never writes the
+    # count; the record's word 4 stays whatever it started as, zero.
+    expect("not formatted, asked for the count",
+           erased.slotInfo(want_free=True), NOT_FORMATTED)
+    erased_record = bytes(erased.bus.ee[EE_SLOT_RECORD:EE_SLOT_RECORD + RECORD])
+    expect("free clusters unwritten on an unformatted card",
+           le32(erased_record, 4), 0)
     absent = Service(args.image, None)
     code = absent.slotInfo()
     expect(f"none of the three card answers ({code})",
            code in (SAME_CARD, CARD_CHANGED, NOT_FORMATTED), False)
     record = bytes(absent.bus.ee[EE_SLOT_RECORD:EE_SLOT_RECORD + RECORD])
     expect("the record names no card", le32(record, 0), 0)
+    code = absent.slotInfo(want_free=True)
+    expect(f"still none of the three, asked for the count ({code})",
+           code in (SAME_CARD, CARD_CHANGED, NOT_FORMATTED), False)
+    record = bytes(absent.bus.ee[EE_SLOT_RECORD:EE_SLOT_RECORD + RECORD])
+    expect("free clusters unwritten on an empty slot", le32(record, 4), 0)
 
     if args.card is not None:
         print(f"\n{args.card}, against this file's reader:")
@@ -371,6 +406,27 @@ def main() -> int:
         got = real.listRoot()
         print(f"  the reader finds {len(want)} entries")
         expect("the records, byte for byte", got, want)
+
+        # Not an oracle for the reference's own answer -- the reader shares
+        # the driver's bound and bit test -- but this judges the two
+        # indirections and the top-bit test against a real card's layout,
+        # the way walkRoot already judges the chain walk.
+        real.slotInfo(want_free=True)
+        record = bytes(real.bus.ee[EE_SLOT_RECORD:EE_SLOT_RECORD + RECORD])
+        driver_free = le32(record, 4)
+        reader_free = freeClusters(data)
+        print(f"  the driver answers {driver_free} free, "
+              f"the reader {reader_free}")
+        expect("the driver against this file's reader", driver_free, reader_free)
+
+        # The witness for the Design section's untested claim about the
+        # table's tail: past +0x38 the entries read erased flash, not the
+        # free marker -- the free marker sits earlier, between the bound and
+        # +0x38, which is what makes a driver on +0x38 overcount.
+        first, capacity = le32(data, 0x38), le32(data, 0x30)
+        tail = [tableEntry(data, n) for n in range(first, capacity)]
+        print(f"  past +0x38: {tail.count(END)} read 0xffffffff, "
+              f"{tail.count(FREE)} read 0x7fffffff")
 
     print("\nall ok" if not failures
           else f"\n{len(failures)} failure(s): {', '.join(failures)}")
