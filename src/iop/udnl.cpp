@@ -27,11 +27,14 @@
 //   and the first one found supplies the **order**. A title's image carries
 //   none, so in practice `rom0`'s does.
 // - Per name, every source is walked and the **strictly greater** version
-//   wins, so the newest source wins ties. The version compared is the
-//   archive entry's own `EXTINFO` record (`spec/01` ARC-6c), not anything
-//   read out of the ELF: a module's version and the version of a library it
-//   *exports* are independent fields, and `ROMDRV` is the case where they
-//   differ.
+//   wins, so the newest source wins ties. The version compared is the archive
+//   entry's own `EXTINFO` type-2 record (`spec/01` ARC-6b), not anything read
+//   out of the ELF -- `docs/analysis/45` reads the compare itself. ARC-6c is
+//   why the two normally agree; where they cannot is the reason it matters
+//   which one is read, since an entry with no such record compares as 0. The
+//   ELF is the wrong place for a second reason: a module's version and the
+//   version of a library it *exports* are independent fields, and `ROMDRV` is
+//   the case where they differ.
 //
 // `tools/iopmerge.py` is the same rule in Python, and the two are meant to
 // agree name for name -- which is how this one is judged, there being no

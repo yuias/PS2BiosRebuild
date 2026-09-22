@@ -74,6 +74,60 @@ named source; `db21b27` turned it round.
 A source whose name begins with `mc`, `hd`, `net` or `dev` followed by a digit
 is refused outright, silently, before anything is opened.
 
+## 4.1 The rest of the compare, and the table it walks
+
+Re-read from the bytes, because `docs/analysis/45` had the version coming
+from the `.iopmod` and the two had to be settled against the code:
+
+```sh
+python3 tools/romdir.py assets/SCPH-50000.bin --extract <outdir> --only UDNL
+python3 tools/romdis.py <outdir>/UDNL --cpu iop --slice 0x90 0x17b0 --vma 0
+```
+
+Everything here is in the resolver at `0x878` and the two helpers it calls.
+
+**There are two lookups, and only one of them compares versions.** `0x55c`
+takes the **first** name match, walking the same newest-first order and never
+looking at a version; it serves `IOPBTCONF` and `!include`, and panics
+`"panic ! '%s' not found"` when no source has the name. `0x878` is the
+module-name resolver and the only place a version is read.
+
+**The source table is `(argc + 2)` records of `0x18` bytes, and the first two
+are reserved for ROM windows.** Slot 0 is the rom0 window the self-locating
+scan finds, labelled `"ROM"`. Slot 1 is a second window labelled `"DATA"`,
+and this build never fills it: the scan sits behind a comparison of two
+link-time symbols that cannot be satisfied, so it is skipped every time. The
+named sources start at slot 2, in the order the command line gives them, and
+the count starts at 2 rather than 0 — which is why both lookups skip a slot
+whose first word is zero, and why the `IOPBTCONF` search reaches rom0 last
+rather than not at all. An `argv` token of `-v` is a verbosity flag, counted
+and skipped, not a source.
+
+**No `EXTINFO` record means version 0, not "no candidate".** The type lookup
+answers a null pointer when the entry has no slice or no type-`0x02` record
+in it, and the resolver leaves its version at 0 rather than skipping the
+candidate. Such an entry still wins if it is the first match found, because
+the first match is taken unconditionally and only a **strictly greater**
+version displaces it. So a module present in one source with no version
+record and in an older source with one loses to the older copy, and two
+sources that both lack the record resolve to the newer.
+
+**The lookup reads the archive and nothing else.** The name search returns
+the entry, its file bytes and its `EXTINFO` slice in one pass, accumulating
+both running offsets as it walks the table; the version comes out of that
+slice. No ELF header is touched, which is why ARC-6c — the rule that an
+entry's `EXTINFO` version equals its `.iopmod` version — is what makes the
+two readings agree on a retail image, and why they part company on an archive
+that breaks it.
+
+**`!include` loses a source per nesting level.** The parser hands the include
+lookup one less than the source count it was given, and recurses with that
+same reduced count, so an included list resolves against everything but the
+newest source and a doubly-included one against everything but the newest
+two. Neither retail list has an `!include`, so nothing exercises it; it is
+recorded because an implementation written from the rule alone would not
+reproduce it.
+
 ## 5. The hand-over
 
 Interrupts are disabled first and never re-enabled. `$sp` is not touched: the

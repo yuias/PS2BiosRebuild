@@ -439,12 +439,37 @@ tokenised:
 | `"!include "` | takes a **name**, resolves it across the sources and **recurses** into this same parser over what it finds |
 | anything else | a module name, resolved as below |
 
-**The merge rule: highest `.iopmod` version wins, across every source.** Name
+**The merge rule: highest `EXTINFO` version wins, across every source.** Name
 resolution (`UDNL`'s `0x878` helper) does **not** prefer the caller's archive
 over rom0, or vice versa — it walks **every** opened source plus the rom0
-scan result, and for every entry matching the token's name, reads its
-version half-word and keeps the highest. Only after the scan does it
-re-resolve the winning entry to copy its data in.
+scan result, and for every entry matching the token's name, reads that entry's
+`EXTINFO` type-`0x02` record (`spec/01` ARC-6b) and keeps the highest. Only
+after the scan does it re-resolve the winning entry to copy its data in.
+
+**The field is the archive's, not the module's.** An earlier pass of this
+section had the half-word coming from the module's `.iopmod`, which reads as
+the same number on a well-formed archive — ARC-6c requires the two to agree —
+but is not what the code does. `0x878` reaches the version through `0x13d8`,
+which takes the `EXTINFO` slice the name lookup has already computed and walks
+it by record type; no ELF header is parsed anywhere on this path, so a
+candidate carrying no type-`0x02` record compares as version 0 whatever its
+`.iopmod` says. `docs/analysis/51` §4 reads the same compare and states the
+ordering and tie rules that go with it. Reproduce:
+
+```sh
+python3 tools/romdir.py assets/SCPH-50000.bin --extract <outdir> --only UDNL
+python3 tools/romdis.py <outdir>/UDNL --cpu iop --slice 0x90 0x17b0 --vma 0
+# 0x878   the resolver: the name is truncated to ten bytes, sources walked
+#         from the last registered down to the first
+# 0x8e4   no winner yet (-1) and best version 0
+# 0x928   the EXTINFO lookup, type 2; its answer is what the compare reads
+# 0x948   lhu of the record's value half-word -- skipped, leaving 0, when the
+#         lookup found no such record
+# 0x954   a later candidate replaces the winner only on a strictly greater
+#         version, so the first match found wins a tie
+# 0x13d8  the EXTINFO walk itself: the entry's slice size at +0xa, the slice
+#         pointer at +8, the record type in the header word's top byte
+```
 
 This is the precise mechanism behind the observed retail merge. Rom0's own
 `IOPBTCONF` supplies the **order** (all 29 names, since it is the only
@@ -615,7 +640,7 @@ disc's own ELF load — which this pass did not disassemble.
 - The teardown-and-reload core (`MODLOAD+0x12e0`) re-applies BOOT-4 step 1's
   bus-config table **without** re-entering the reset vector — "no POST
   codes" is a direct consequence of this, not a separate fact to reproduce.
-- `UDNL`'s merge rule is **highest-`.iopmod`-version wins per name**, scanned
+- `UDNL`'s merge rule is **highest-`EXTINFO`-version wins per name**, scanned
   across every source it is handed **plus** an always-present, unconditional
   scan of rom0's own archive — not "archive overrides rom0" or "rom0 is a
   fallback." The load **order** always comes from whichever source supplies
