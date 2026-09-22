@@ -18,6 +18,8 @@ silently placed on purpose: the root's clusters are not consecutive, so a
 walk that steps to the next cluster instead of following the table reads the
 wrong entry; one slot inside the root's length is not in use; and the slot
 after the length reads as every bit set, which passes a one-bit in-use test.
+The card also carries a full allocation table, laid out the way the real
+formatter leaves it -- a count needs something to count.
 
 What the driver lists is compared with what this file's own reader finds on
 the same image, field by field, and the reader is the part that can be
@@ -53,10 +55,21 @@ BLOCK = 0x24 * 4                        # IOP-15d
 PAGE, RECORD_BYTES = 512, 528
 PAGES_PER_CLUSTER, PAGES_PER_BLOCK = 2, 16
 CLUSTER = PAGE * PAGES_PER_CLUSTER
+ENTRIES_PER_CLUSTER = CLUSTER // 4        # R+0x158, the driver's kEntriesPerCluster
+CLUSTERS = 8192                           # superblock +0x30
 FIRST_CLUSTER, INDIRECT, TABLE = 41, 8, 9
 ENTRY = 512
 IN_USE, DIRECTORY = 0x8000, 0x0020
 END = 0xFFFFFFFF
+
+# IOP-15j's walk. BOUND is the mount's own scan, not superblock +0x38 (which
+# reads 8135 on both real images): the gap between the two is entries the
+# real formatter already marked free, so a driver on the wrong bound counts
+# them and this builder has to leave that gap in place to catch it.
+BOUND = min(CLUSTERS // 1000 * 1000 + 1, CLUSTERS - FIRST_CLUSTER)
+FORMATTED_ENTRIES = 8135                  # measured on both images; not the bound
+TABLE_CLUSTERS = 32
+FREE = 0x7FFFFFFF
 
 
 def le32(data, at: int) -> int:
@@ -72,19 +85,37 @@ def readCluster(image: bytes, absolute: int) -> bytes:
                     for p in pages)
 
 
+def tableEntry(image: bytes, n: int) -> int:
+    """Allocation-table entry `n`, by the two indirections the reference's
+    chain walk and its free-cluster walk both use: the superblock's indirect
+    list at +0x50 indexed by `n / (per * per)`, that cluster read to give the
+    table cluster indexed by `(n / per) % per`, and the entry at `n % per`."""
+    superblock = image[:PAGE]
+    indirect = [le32(superblock, 0x50 + 4 * k) for k in range(8)]
+    per = ENTRIES_PER_CLUSTER
+    tables = readCluster(image, indirect[n // (per * per)])
+    table = readCluster(image, le32(tables, (n // per) % per * 4))
+    return le32(table, n % per * 4)
+
+
+def freeClusters(image: bytes) -> int:
+    """IOP-15j's walk, done off the image itself: entries with bit 31 clear
+    over [0, BOUND). Not an oracle for the driver's own answer -- it shares
+    the driver's bound and bit test -- but it judges the indirections and the
+    test against a real card's layout, the way walkRoot judges the chain
+    walk."""
+    return sum(1 for n in range(BOUND) if not tableEntry(image, n) & 0x80000000)
+
+
 def walkRoot(image: bytes) -> list[bytes]:
     """Every in-use entry of the root after the two conventional ones, read
     straight off the image: page 0's fields, the two-level table, and the
     root's own length as the bound (docs/analysis/55 §0.1)."""
     superblock = image[:PAGE]
     first = le32(superblock, 0x34)
-    indirect = [le32(superblock, 0x50 + 4 * k) for k in range(8)]
-    per = CLUSTER // 4
 
     def successor(cluster: int) -> int | None:
-        tables = readCluster(image, indirect[cluster // (per * per)])
-        table = readCluster(image, le32(tables, (cluster // per) % per * 4))
-        entry = le32(table, cluster % per * 4)
+        entry = tableEntry(image, cluster)
         if entry == END or not entry & 0x80000000:
             return None
         return entry & 0x7FFFFFFF
@@ -127,9 +158,20 @@ def directoryEntry(name: bytes, mode: int, length: int, cluster: int,
     return bytes(entry)
 
 
+def allocatedOn(saves: list[tuple[bytes, int]], root_chain: list[int]) -> int:
+    """How many clusters a card built by buildCard has actually allocated:
+    the root's own chain plus one cluster per save entry the builder writes,
+    counting the slot whose in-use bit is clear -- the builder still writes
+    that cluster, so it is still allocated."""
+    return len(root_chain) + len(saves)
+
+
 def buildCard(saves: list[tuple[bytes, int]], root_chain: list[int]) -> bytearray:
     """A formatted card whose root holds `saves` (a name, and 0 for a slot
-    not in use) over the relative clusters `root_chain`, in that order."""
+    not in use) over the relative clusters `root_chain`, in that order. The
+    allocation table is laid down the way the real formatter leaves it: free
+    markers out to FORMATTED_ENTRIES, erased flash beyond that, so a driver
+    walking the wrong bound is caught by this file's own reader."""
     image = bytearray(b"\xff" * RECORD_BYTES * 16384)
 
     def putCluster(absolute: int, data: bytes) -> None:
@@ -144,16 +186,21 @@ def buildCard(saves: list[tuple[bytes, int]], root_chain: list[int]) -> bytearra
     superblock[0x28:0x2a] = PAGE.to_bytes(2, "little")
     superblock[0x2a:0x2c] = PAGES_PER_CLUSTER.to_bytes(2, "little")
     superblock[0x2c:0x2e] = PAGES_PER_BLOCK.to_bytes(2, "little")
-    superblock[0x30:0x34] = (8192).to_bytes(4, "little")
+    superblock[0x30:0x34] = CLUSTERS.to_bytes(4, "little")
     superblock[0x34:0x38] = FIRST_CLUSTER.to_bytes(4, "little")
     superblock[0x38:0x3c] = (8135).to_bytes(4, "little")
     superblock[0x40:0x48] = (1023).to_bytes(4, "little") + (1022).to_bytes(4, "little")
     superblock[0x50:0x54] = INDIRECT.to_bytes(4, "little")
     image[0:PAGE] = superblock
 
-    fat = [END] * (CLUSTER // 4)
+    # The real formatter's own layout: free out to FORMATTED_ENTRIES, erased
+    # flash past it. Allocated clusters (the root's chain, each save) are
+    # marked over that default afterwards.
+    fat = ([FREE] * FORMATTED_ENTRIES
+           + [END] * (TABLE_CLUSTERS * ENTRIES_PER_CLUSTER - FORMATTED_ENTRIES))
     for here, following in zip(root_chain, root_chain[1:]):
         fat[here] = 0x80000000 | following
+    fat[root_chain[-1]] = END
     save_clusters = [c for c in range(1, 64) if c not in root_chain]
     entries = [directoryEntry(b".", IN_USE | DIRECTORY | 0x407, 2 + len(saves), 0, 0),
                directoryEntry(b"..", IN_USE | DIRECTORY | 0x407, 0, 0, 0)]
@@ -166,15 +213,18 @@ def buildCard(saves: list[tuple[bytes, int]], root_chain: list[int]) -> bytearra
         putCluster(FIRST_CLUSTER + cluster,
                    directoryEntry(b".", IN_USE | DIRECTORY, 2, 0, 2 + index)
                    + directoryEntry(b"..", IN_USE | DIRECTORY, 0, 0, 0))
+        fat[cluster] = END       # allocated, whether or not the save is in use
     for position, relative in enumerate(root_chain):
         pair = entries[2 * position:2 * position + 2]
         data = b"".join(pair).ljust(CLUSTER, b"\xff")
         putCluster(FIRST_CLUSTER + relative, data)
 
     indirect = bytearray(b"\0" * CLUSTER)
-    indirect[0:4] = TABLE.to_bytes(4, "little")
+    for k in range(TABLE_CLUSTERS):
+        indirect[4 * k:4 * k + 4] = (TABLE + k).to_bytes(4, "little")
+        slice_ = fat[k * ENTRIES_PER_CLUSTER:(k + 1) * ENTRIES_PER_CLUSTER]
+        putCluster(TABLE + k, b"".join(v.to_bytes(4, "little") for v in slice_))
     putCluster(INDIRECT, bytes(indirect))
-    putCluster(TABLE, b"".join(v.to_bytes(4, "little") for v in fat))
     return image
 
 
@@ -242,7 +292,8 @@ def main() -> int:
     # -- a card with saves on it ----------------------------------------------
 
     saves = [(b"SAVE-ONE", 1), (b"GONE", 0), (b"SAVE-TWO", 1)]
-    image = buildCard(saves, root_chain=[0, 5, 3])
+    root_chain = [0, 5, 3]
+    image = buildCard(saves, root_chain=root_chain)
     card = sio2sim.Card(image)
     service = Service(args.image, card)
     bus = service.bus
@@ -283,6 +334,11 @@ def main() -> int:
     want = [listingOf(e) for e in walkRoot(bytes(image))]
     expect("the reader itself finds the two saves in use",
            names(want), [b"SAVE-ONE", b"SAVE-TWO"])
+    expect("the reader's free count on the card with saves",
+           freeClusters(bytes(image)), BOUND - allocatedOn(saves, root_chain))
+    empty_image = buildCard([], root_chain=[0])
+    expect("the reader's free count on the empty card",
+           freeClusters(bytes(empty_image)), BOUND - allocatedOn([], root_chain=[0]))
     got = service.listRoot()
     expect("the names", names(got), names(want))
     expect("the records, byte for byte", got, want)
@@ -290,7 +346,7 @@ def main() -> int:
            service.call(FNO_GET_DIR, [0, 0, 1, 8, EE_LISTING], b"/*"), 0)
 
     print("\na formatted card with nothing on it:")
-    empty = Service(args.image, sio2sim.Card(buildCard([], root_chain=[0])))
+    empty = Service(args.image, sio2sim.Card(empty_image))
     expect("a card, newly mounted", empty.slotInfo(), CARD_CHANGED)
     expect("no entries", empty.listRoot(), [])
 
