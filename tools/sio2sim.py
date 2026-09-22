@@ -24,6 +24,30 @@ The modules are loaded on request, the way a program's `SifLoadModule` would
 load them, and their blocking entry points are called from a thread of this
 harness's own (`Runner`) -- the thread a call would otherwise borrow after the
 boot is the idle thread, which the scheduler assumes can never wait.
+
+**Four of the choices here came from watching an emulator, not from hardware**,
+and are written down so that a later reader does not take them for measured
+facts. None has been checked against a console, and each is either what the
+drivers happen to need or a deliberately stricter reading:
+
+- **The port is the slot's two low bits.** The emulator this was calibrated
+  against decodes one bit, which cannot tell a card on port 2 from a pad on
+  port 0. Two bits is the stricter model and catches a driver that addresses
+  the wrong port; whether the hardware decodes one bit or two is unknown.
+- **`RECV1` answers `0x1100` for a device and `0x1D100` for an empty port.**
+  These are the two values the drivers test against -- `PADMAN` bits 13 and
+  16, `MCMAN` the top nibble -- not a survey of what the register can hold.
+- **The transfer's interrupt is raised whether or not `ISTAT` bit 0 was
+  acknowledged.** The emulator raises it only when the bit is clear. Raising
+  it either way is again the stricter choice: a driver that leaves the bit
+  standing still has to cope with the next interrupt.
+- **The `SIF0` transfer finishes inside the `CHCR` write that starts it.** So
+  does every other transfer here, which is what makes the model synchronous
+  and a check repeatable; real hardware takes time, and a driver that depends
+  on the channel still being busy after the write would pass here and fail
+  there.
+
+Only worth revisiting if a driver change makes one of them matter.
 """
 
 from __future__ import annotations
