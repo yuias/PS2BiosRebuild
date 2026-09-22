@@ -5,9 +5,10 @@
 // call on `MCMAN`. Everything about a card is the driver's; this is the wire.
 //
 // Scoped with the driver: the two entry points a shell needs to ask "what is
-// in this slot" and "what is in its root". The other fifteen the reference
-// serves are the title's, and reach driver entry points this rebuild does not
-// have, so they answer a refusal rather than a wrong success.
+// in this slot", "what is in its root", and, when asked, "how much room is
+// left on it". The other fifteen the reference serves are the title's, and
+// reach driver entry points this rebuild does not have, so they answer a
+// refusal rather than a wrong success.
 
 #include "module.hpp"
 #include "sif.hpp"
@@ -44,6 +45,10 @@ constexpr uint32_t kRecordBytes = 0x40;
 // A refusal that is not a plausible count or card code.
 constexpr int32_t kNotServed = -5;
 
+// IOP-15h's ">= -1": detect answers this or better when a card is mounted,
+// changed or not.
+constexpr int32_t kCardChanged = -1;
+
 struct ThreadParameters {
     uint32_t attr;
     uint32_t option;
@@ -74,6 +79,7 @@ int _import_sifman_check_init();
 int _import_stdio_printf(const char *format, ...);
 int _import_mcman_detect(int port, int slot);
 int _import_mcman_type(int port);
+int _import_mcman_free(int port);
 int _import_mcman_getdir(int port, int slot, const char *path, int mode, int max,
                          void *out);
 }
@@ -128,10 +134,14 @@ void clearRecord() {
         *reinterpret_cast<uint32_t *>(record) =
             static_cast<uint32_t>(_import_mcman_type(port));
     }
-    // The free-cluster count is the one question this rebuild's driver has no
-    // answer to: counting it means walking the allocation table, which is the
-    // write path's arithmetic. The field stays zero and the record says so
-    // nowhere, so a client that needs it must not read this one.
+    // IOP-15j: the record's third word stays unwritten, as the reference
+    // leaves it. The reference also answers export 38's code instead of
+    // detect's when 38 comes back negative, but 38 clamps every negative
+    // answer to 0, so that branch can never fire and is not reproduced here.
+    if (word(4) != 0 && found >= kCardChanged) {
+        *reinterpret_cast<uint32_t *>(record + 4) =
+            static_cast<uint32_t>(_import_mcman_free(port));
+    }
     if (word(7) != 0) {
         sendToEe(word(7), record, kRecordBytes);
     }
@@ -255,6 +265,7 @@ PS2_IMPORTS_END()
 PS2_IMPORTS_BEGIN("mcman\0\0\0", 0x0101)
 PS2_IMPORT(_import_mcman_detect, 5)
 PS2_IMPORT(_import_mcman_getdir, 12)
+PS2_IMPORT(_import_mcman_free, 38)
 PS2_IMPORT(_import_mcman_type, 39)
 PS2_IMPORTS_END()
 
