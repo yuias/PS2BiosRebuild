@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Judge CDVDMAN's mechacon ordinals against a modelled controller.
 
-    python3 tools/scmdcheck.py build/rom.bin
+    python3 tools/scmdcheck.py build/bios.bin
 
 `docs/spec/06-iop-kernel.md` IOP-8i to IOP-8k are the S-command register
 sequence, NVM read and write, and the configuration session. Nothing in the
@@ -236,7 +236,7 @@ class NoDelay:
 
 
 def main() -> int:
-    image = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/rom.bin")
+    image = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/bios.bin")
     bus, cpu = boot(image)
     table = findExports(bus, "cdvdman")
     print(f"cdvdman export table at {table:#010x}")

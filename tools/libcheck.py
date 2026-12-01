@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Judge LOADCORE's versioned registration and the supersession behind it.
 
-    python3 tools/libcheck.py build/rom.bin
+    python3 tools/libcheck.py build/bios.bin
 
 `docs/spec/02-module-abi.md` IRX-10a is exercised by every module the boot
 loads, and IRX-11 is not: taking a superseded library's clients needs a second
@@ -81,7 +81,7 @@ def buildTable(ram: Ram, at: int, tag: bytes, version: int, count: int) -> int:
 
 
 def main() -> int:
-    image = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/rom.bin")
+    image = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/bios.bin")
     bus, cpu = scmdcheck.boot(image)
     ram = Ram(bus)
 

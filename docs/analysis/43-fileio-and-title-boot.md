@@ -502,7 +502,7 @@ the reset path latched -- and the question was whether that 64 KiB is worth
 reclaiming.
 
 ```sh
-ps2e --bios build/rom.bin       --disc assets/SLPS-25918.iso --cycles 12e9 --dump <ours>
+ps2e --bios build/bios.bin       --disc assets/SLPS-25918.iso --cycles 12e9 --dump <ours>
 ps2e --bios assets/SCPH-50000.bin --disc assets/SLPS-25918.iso --cycles 12e9 --dump <ref>
 xxd -s 0x1f0000 -l 0x40 <ours>/iop_ram.bin      # 0xff fill
 xxd -s 0x001ff100 -l 0x40 <ours>/iop_ram.bin    # 0x11 fill

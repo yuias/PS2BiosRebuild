@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Judge CDVDFSV's configuration and NVM entry points against a modelled mechacon.
 
-    python3 tools/fsvcheck.py build/rom.bin
+    python3 tools/fsvcheck.py build/bios.bin
 
 `docs/spec/06-iop-kernel.md` IOP-13 is the EE-facing CDVD service. Nothing in
 the boot calls it -- our own OSD binds `0x80000592` and nothing else -- and the
@@ -79,7 +79,7 @@ def findServer(bus, sid: int) -> int:
 
 
 def main() -> int:
-    image = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/rom.bin")
+    image = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/bios.bin")
     bus, cpu = boot(image)
 
     server = findServer(bus, MAIN_SID)

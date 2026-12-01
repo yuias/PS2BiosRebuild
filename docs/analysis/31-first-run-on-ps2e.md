@@ -9,7 +9,7 @@ again: a second target asks questions the first one did not.
 ```sh
 # PS2e, headless; the image is passed as the BIOS. The EE's serial console is
 # printed on the tty log target.
-ps2-app --bios build/rom.bin --cycles 100000000 --log 'warn,ps2_core::tty=info'
+ps2-app --bios build/bios.bin --cycles 100000000 --log 'warn,ps2_core::tty=info'
 ```
 
 ```

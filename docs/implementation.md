@@ -53,7 +53,7 @@ is what puts each at its address; nothing computes a layout at run time.
 **The EE boots into our kernel.**
 
 ```sh
-python3 tools/eesim.py build/rom.bin
+python3 tools/eesim.py build/bios.bin
 ```
 
 ```
@@ -73,7 +73,7 @@ our own code rather than the reference's.
 kernel the same way it called into the reference's:
 
 ```sh
-python3 tools/eesim.py build/rom.bin --syscall 0x14 3
+python3 tools/eesim.py build/bios.bin --syscall 0x14 3
 # syscall 0x14(0x3) -> 1 (0x00000001)
 ```
 
@@ -101,7 +101,7 @@ judges a `KERNEL` file structurally, and ours now fails it on a single count,
 "not written yet" rather than "written wrong":
 
 ```sh
-python3 tools/romdir.py build/rom.bin --extract <outdir>
+python3 tools/romdir.py build/bios.bin --extract <outdir>
 python3 tools/eeksys.py <outdir>/KERNEL --check
 # EE-8d: slots [...] also use the undefined reporter    (33 of them)
 ```
@@ -335,7 +335,7 @@ initialises the command layer again from scratch, with state of its own.
 **The IOP reaches `IOPBOOT` and reads its boot list.**
 
 ```sh
-python3 tools/iopsim.py build/rom.bin
+python3 tools/iopsim.py build/bios.bin
 # POST sequence: ['0xfc', '0x2', '0x3', '0x4', '0x5', '0x8', '0x9']
 ```
 
@@ -397,7 +397,7 @@ the EE, and `EESYNC`, last in the boot list, raises the bit that tells the EE
 the IOP is listening; the kernel's `sif.S` raises the flag `SIFCMD` waits for. Run together, each releases the other:
 
 ```sh
-python3 tools/ps2sim.py build/rom.bin --traffic
+python3 tools/ps2sim.py build/bios.bin --traffic
 ```
 
 ```
@@ -425,7 +425,7 @@ read the other's memory, so the request is one DMA transfer and its answer
 another:
 
 ```sh
-python3 tools/ps2sim.py build/rom.bin
+python3 tools/ps2sim.py build/bios.bin
 ```
 
 ```
@@ -591,7 +591,7 @@ service thread waiting, on PCSX2 and PS2e alike. Along the way the IOP took
 its first interrupts, switched its first threads from one, and showed that
 PS2e honours the R3000's load delay slot where PCSX2 does not (the one
 hand-written path, INTRMAN's frame push, is checked for hazards since).
-`python3 tools/ps2sim.py build-m1/rom.bin --syscalls` lists every call the
+`python3 tools/ps2sim.py build-m1/bios.bin --syscalls` lists every call the
 program made, in order; `docs/project-state.md` §6 says what comes next.
 
 ## Deviations from the reference, and why

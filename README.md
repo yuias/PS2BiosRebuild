@@ -50,7 +50,7 @@ No cross-gcc is needed: clang assembles MIPS for both processors.
 
 ```sh
 cmake -B build -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mipsel-ps2.cmake
-ninja -C build          # build/rom.bin
+ninja -C build          # build/bios.bin
 ninja -C build check    # judge it against docs/spec/
 ```
 

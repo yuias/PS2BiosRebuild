@@ -1026,7 +1026,7 @@ component, unlike the boot chain's fixed addresses — a rebuild's own
 is checkable by disassembling a fixed offset the way `spec/03`'s BOOT-1/
 BOOT-5 are. `tools/ps2sim.py` models the IOP's interrupt controller and the
 DMA completion interrupts (`docs/analysis/24`), so `python3 tools/ps2sim.py
-build/rom.bin` and `ninja -C build check` boot the image only if the
+build/bios.bin` and `ninja -C build check` boot the image only if the
 `EESYNC` service registered with `INTRMAN` is reached through the vector and
 the chains; the hand-written paths of both modules are checked for the
 R3000's load-delay hazard by the same target.

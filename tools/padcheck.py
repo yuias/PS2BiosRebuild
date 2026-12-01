@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Judge PADMAN over SIO2MAN against a modelled serial interface and controller.
 
-    python3 tools/padcheck.py build/rom.bin
+    python3 tools/padcheck.py build/bios.bin
 
 `docs/spec/06-iop-kernel.md` IOP-14 is a driver that moves data to the EE
 without being asked: a client opens port 0 once, and from then on a record
@@ -89,7 +89,7 @@ class Driver:
 
 
 def main() -> int:
-    image = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/rom.bin")
+    image = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/bios.bin")
     failures: list[str] = []
 
     def show(value) -> str:

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Judge MCMAN and MCSERV over SIO2MAN against a modelled interface and card.
 
-    python3 tools/mccheck.py build/rom.bin
-    python3 tools/mccheck.py build/rom.bin --card <card image>
+    python3 tools/mccheck.py build/bios.bin
+    python3 tools/mccheck.py build/bios.bin --card <card image>
 
 `docs/spec/06-iop-kernel.md` IOP-15 asks one question from the EE -- is a
 formatted card in the slot, and what is in its root directory -- and answers
@@ -269,7 +269,7 @@ class Service:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("image", type=pathlib.Path, nargs="?",
-                        default=pathlib.Path("build/rom.bin"))
+                        default=pathlib.Path("build/bios.bin"))
     parser.add_argument("--card", type=pathlib.Path,
                         help="also list a real card image and compare it "
                              "with this file's reader")

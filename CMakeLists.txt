@@ -300,7 +300,7 @@ target_link_options(iopboot.elf PRIVATE "@${PS2_IOPBOOT_BASE_RSP}")
 set_property(TARGET iopboot.elf APPEND PROPERTY
     LINK_DEPENDS "${PS2_IOPBOOT_BASE_RSP}")
 
-set(PS2_IMAGE "${CMAKE_CURRENT_BINARY_DIR}/rom.bin")
+set(PS2_IMAGE "${CMAKE_CURRENT_BINARY_DIR}/bios.bin")
 add_custom_command(
     OUTPUT "${PS2_IMAGE}"
     COMMAND "${Python3_EXECUTABLE}"

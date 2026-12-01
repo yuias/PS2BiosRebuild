@@ -7,7 +7,7 @@ and it exists because a partial image needs a *stated* standard rather than a
 lenient one: every milestone below is a claim about what the image now does,
 and the run fails if a claim stops holding.
 
-    tools/imgcheck.py build/rom.bin
+    tools/imgcheck.py build/bios.bin
 
 What is deliberately not required yet is listed at the end of the run, so the
 distance from a complete image is visible rather than implied.

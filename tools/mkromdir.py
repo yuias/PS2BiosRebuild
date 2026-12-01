@@ -26,7 +26,7 @@ Because `=table` and `=extinfo` are sized by the manifest rather than by their
 contents, the layout is solved before anything is written -- sizes feed offsets
 (ARC-3) and the table records sizes, so the two are computed together.
 
-    tools/mkromdir.py manifest.txt -o build/rom.bin
+    tools/mkromdir.py manifest.txt -o build/bios.bin
     tools/mkromdir.py manifest.txt -o out.bin --size 0x400000
 """
 

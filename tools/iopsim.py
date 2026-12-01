@@ -15,7 +15,7 @@ window, and an I/O range whose interesting register is the POST byte at
 
     tools/iopsim.py assets/SCPH-50000.bin
     tools/iopsim.py assets/SCPH-50000.bin --trace 40
-    tools/iopsim.py build/rom.bin --max-steps 50000000
+    tools/iopsim.py build/bios.bin --max-steps 50000000
 
 The simulator is validated by the reference ROM: booting it must reproduce the
 POST sequence `docs/spec/03-boot-chain.md` §BOOT-5a predicts for a retail

@@ -352,7 +352,7 @@ where:
 ```
 
 ```sh
-python3 tools/ps2sim.py build/rom.bin | grep '#'
+python3 tools/ps2sim.py build/bios.bin | grep '#'
 ```
 
 prints the last three of them — its report is headed *the EE's last words* and
@@ -394,7 +394,7 @@ It needs `libopengl0`, `libxcb-cursor0` and `libxkbcommon-x11-0`, which are not
 part of a default Ubuntu install. Then:
 
 ```sh
-cp build/rom.bin ~/.config/PCSX2/bios/PS2BiosRebuild.bin
+cp build/bios.bin ~/.config/PCSX2/bios/PS2BiosRebuild.bin
 # and in ~/.config/PCSX2/inis/PCSX2.ini: [Filenames] BIOS = PS2BiosRebuild.bin
 timeout 40 ~/tools/squashfs-root/AppRun -bios -batch -nogui
 grep -E '^\[.*\] #' ~/.config/PCSX2/logs/emulog.txt      # our kernel's output
@@ -618,7 +618,7 @@ simulator, in this order:
 
   **The merge is the committed default, and the title reaches its main
   menu.** `REBOOT` hands every reset to the reboot core now, so the image in
-  `build/rom.bin` boots the title as it is; `tests/iopreset`'s named reset
+  `build/bios.bin` boots the title as it is; `tests/iopreset`'s named reset
   goes through `UDNL` and comes back through the staged kernel's `EESYNC`.
   With Start held for a while on the title screen the game shows its main
   menu, the same frame the reference shows on the same emulator; the pad is

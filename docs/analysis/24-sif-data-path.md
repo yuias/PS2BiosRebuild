@@ -206,7 +206,7 @@ carry that address, because with the framing right there is nowhere else for it
 to live: `MADR` on the receiving end is no longer consulted.
 
 ```sh
-python3 tools/ps2sim.py build/rom.bin
+python3 tools/ps2sim.py build/bios.bin
 ```
 
 ```

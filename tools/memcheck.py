@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Judge SYSMEM's allocator against the three modes spec/02 IRX-15b names.
 
-    python3 tools/memcheck.py build/rom.bin
+    python3 tools/memcheck.py build/bios.bin
 
 The boot exercises modes 0 and 1 heavily -- every module image and every raw
 file it is built from comes out of them -- but nothing in the image asks for
@@ -32,7 +32,7 @@ LOWEST, HIGHEST, AT_ADDRESS = 0, 1, 2
 
 
 def main() -> int:
-    image = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/rom.bin")
+    image = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "build/bios.bin")
     bus, cpu = scmdcheck.boot(image)
     table = scmdcheck.findExports(bus, "sysmem")
     print(f"sysmem export table at {table:#010x}")

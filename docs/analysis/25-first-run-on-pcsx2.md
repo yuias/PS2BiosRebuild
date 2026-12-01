@@ -8,7 +8,7 @@ not asking about.
 ```sh
 # PCSX2 v2.6.3, the AppImage, extracted rather than mounted
 ~/tools/squashfs-root/AppRun -bios -batch -nogui
-# with build/rom.bin copied to ~/.config/PCSX2/bios/ and, in
+# with build/bios.bin copied to ~/.config/PCSX2/bios/ and, in
 # ~/.config/PCSX2/inis/PCSX2.ini, [Logging] EnableEEConsole = true
 ```
 
