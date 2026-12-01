@@ -398,3 +398,15 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/SCPH-50000.bin" AND
         USES_TERMINAL
         COMMENT "Judging the merged kernel's load order")
 endif()
+
+# Not part of ALL: the archive is named after the commit, so building it on every
+# incremental build would leave one zip per commit in the build directory.
+add_custom_target(dist
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/makedist.py"
+            "${PS2_IMAGE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}"
+            "${PROJECT_VERSION}"
+            "${CMAKE_CURRENT_BINARY_DIR}"
+    DEPENDS "${PS2_IMAGE}"
+    COMMENT "Packing bios.bin and its licences"
+    VERBATIM)

@@ -54,6 +54,10 @@ ninja -C build          # build/bios.bin
 ninja -C build check    # judge it against docs/spec/
 ```
 
+`ninja -C build dist` packs that image with `LICENSE` and everything under `licenses/`
+into `build/ps2bios-rebuild-<version>-<githash>.zip`. The hash is the one the OSD's
+version line shows, with a trailing `+` when the tree is dirty.
+
 ## Tooling
 
 Reference images go in `assets/` (gitignored — see
